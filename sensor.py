@@ -46,7 +46,9 @@ class Sensor(object):
     self._recent = []        # (time, reading in C) of the last SHOT_WINDOW readings
     self._rate = 0.0         # their slope in C per second, negative when cooling
     self._falling = 0        # consecutive readings with the rate beyond SHOT_RATE
-    self._shot = False       # a shot is being pulled: full power until the fall stops
+    self._shot = False       # a shot is being pulled or recovered from: full power
+    self._shot_since = 0     # when it was detected
+    self._recovering = False # the fall has stopped, climbing back to within the recovery gap
 
   def run(self, verbose=False):
     logger.info('PID loop started')
@@ -92,7 +94,12 @@ class Sensor(object):
   # reaches -0.6 C/s. The PID alone got to full power 6.7 s later than that.
   SHOT_WINDOW = 6          # readings the rate is measured over (~1.8 s)
   SHOT_RATE = -0.06        # C/s: falling faster than this, twice in a row, is a shot
-  SHOT_RELEASE = -0.02     # C/s: slower than this and the fall is over, back to the PID
+  SHOT_RELEASE = -0.02     # C/s: slower than this and the fall is over
+  # Once the fall is over the PID would ask for well under half power, however
+  # far below the target the boiler is, and take minutes to come back. So full
+  # power is kept until the reading is within conf.shot_recovery_gap degrees C
+  # of the target (a setting, see config.py), and only then does the PID take over.
+  SHOT_MAX_SECONDS = 180   # full power for a shot never lasts longer than this
   SHOT_MAX_ABOVE = 0.3     # C: no shot while this far above the target (cooling down from steam)
   SHOT_GAP_SECONDS = 2.0   # readings further apart than this cannot be compared: start over
 
@@ -161,7 +168,13 @@ class Sensor(object):
       self._lastsettemp = self._state['settemp']
 
   def update_pid(self):
+    integral = self._pid.ITerm
     self._pid.update(self._avgtemp)
+    if self._shot:
+      # The PID is not in charge during a shot, and the large error would only
+      # wind its integral up and push the temperature past the target afterwards.
+      self._pid.output -= self._pid.Ki * (self._pid.ITerm - integral)
+      self._pid.ITerm = integral
     hist_length = len(self._pidhist)
     self._pidhist[self._i % hist_length] = self._pid.output
     self._avgpid = sum(self._pidhist) / hist_length
@@ -185,13 +198,26 @@ class Sensor(object):
 
     target = self._lastsettemp if conf.celsius else f_to_c(self._lastsettemp)
     above = tempc - target
+    try:
+      gap = max(0.0, float(getattr(conf, 'shot_recovery_gap', 8.0)))
+    except (TypeError, ValueError):
+      gap = 8.0
     if self._shot:
-      if self._rate > self.SHOT_RELEASE or above > self.SHOT_MAX_ABOVE:
+      fall_over = self._rate > self.SHOT_RELEASE
+      if fall_over and not self._recovering and above < -gap:
+        self._recovering = True
+        logger.info('Fall stopped at %.1f C: full power until %.1f C', tempc, target - gap)
+      timed_out = now - self._shot_since > self.SHOT_MAX_SECONDS
+      if (fall_over and above >= -gap) or above > self.SHOT_MAX_ABOVE or timed_out:
         self._shot = False
+        self._recovering = False
         self._state['shot'] = False
-        logger.info('Shot over at %.1f C (rate %.2f C/s), back to the PID', tempc, self._rate)
+        logger.info('Shot over at %.1f C (rate %.2f C/s)%s, back to the PID', tempc, self._rate,
+                    ' after the time limit' if timed_out else '')
     elif self._falling >= 2 and above <= self.SHOT_MAX_ABOVE:
       self._shot = True
+      self._shot_since = now
+      self._recovering = False
       self._state['shot'] = True
       logger.info('Shot detected at %.1f C (falling %.2f C/s): full power', tempc, -self._rate)
 

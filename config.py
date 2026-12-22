@@ -56,6 +56,13 @@ class Config:
         self.Sc = 1.0
         self.windup = 60.0
 
+        # After a shot, stay at full power until the boiler is back within this
+        # many degrees C of the target, then let the PID finish the climb.
+        # Smaller = faster recovery but more risk of overshooting (0 = full
+        # power all the way to the target); a large value such as 100 hands
+        # back to the PID as soon as the temperature stops falling.
+        self.shot_recovery_gap = 8.0
+
         #Web/REST Server Options
         self.port = 8080
 

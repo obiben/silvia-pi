@@ -83,6 +83,13 @@ when doing that: the update entry of the timer menu runs `git pull` in the check
 checkout has to be somewhere writable for an update to survive a reboot; and the on/off timer
 needs the clock, which a Pi only has once the network is up.
 
+#### Shots
+A shot is recognised by the temperature falling steadily (about a second after the sensor first
+sees the cold water) and the heater goes to full power. It stays there after the fall stops, until
+the boiler is back within `shot_recovery_gap` degrees C of the target (8 by default), then the PID
+finishes the climb. To change it, stop the service, edit or add `"shot_recovery_gap": 8.0` in
+`/var/lib/silvia-pi/conf.json` and start it again: smaller recovers faster but risks overshooting.
+
 #### Recording for tuning
 `sudo make record` starts writing every PID sample (raw and averaged temperature, target, the
 P, I, D and S terms, the output and the duty actually applied) to a CSV file in

@@ -32,7 +32,7 @@ FLUSH_SECONDS = 1.0
 # the heat process was asked for.  duty: percent of the cycle the relay was
 # closed.  boost / on / steam: the state flags.  mark: 1 on the first row
 # after the boost button was pressed.  rate: the fall or rise of the reading in
-# C per second; shot: 1 while shot detection holds full power (sensor.py).
+# C per second; shot: 1 while shot detection holds full power, recovery included (sensor.py).
 COLUMNS = ['t', 'clock', 'raw', 'avg', 'target', 'p', 'i', 'd', 's', 'output',
            'pidval', 'duty', 'boost', 'on', 'steam', 'mark', 'rate', 'shot']
 
