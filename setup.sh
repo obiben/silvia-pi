@@ -21,7 +21,9 @@ have_module() {
 echo "Installing system packages..."
 apt-get update
 # git: the update entry of the timer menu.  make, logrotate: the service install.
-apt-get install -y git make logrotate \
+# No recommended packages: pygame's would bring in a desktop's worth (GTK, icon
+# themes, Mesa), several hundred MB that a headless controller never loads.
+apt-get install -y --no-install-recommends git make logrotate \
   python3 python3-pygame python3-jsonpickle python3-gpiozero
 
 # RPi.GPIO comes from python3-rpi-lgpio or python3-rpi.gpio depending on the OS
