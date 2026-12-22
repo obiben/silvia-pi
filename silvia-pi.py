@@ -2,18 +2,26 @@
 
 import logging
 import os
+import sys
 from simulation import SIM, BASE_DIR  # must precede any RPi/gpiozero import
+from paths import DATA_DIR
 
-LOG_DIR = os.path.join(BASE_DIR, 'logs')
-# Fixed filename, append mode: rotation is handled by logrotate (see silvia-pi-logrotate).
-# copytruncate + O_APPEND keeps every process writing to the same file safely.
-if not os.path.isdir(LOG_DIR):
-  os.makedirs(LOG_DIR)
+LOG_DIR = os.path.join(DATA_DIR, 'logs')
 logger = logging.getLogger('silvia')
 logger.setLevel(logging.INFO)
-fh = logging.FileHandler(os.path.join(LOG_DIR, 'silvia-pi.log'))
-fh.setLevel(logging.INFO)
 formatter = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+# Fixed filename, append mode: rotation is handled by logrotate (see silvia-pi-logrotate).
+# copytruncate + O_APPEND keeps every process writing to the same file safely.
+try:
+  if not os.path.isdir(LOG_DIR):
+    os.makedirs(LOG_DIR)
+  fh = logging.FileHandler(os.path.join(LOG_DIR, 'silvia-pi.log'))
+except (IOError, OSError) as e:
+  # A log that cannot be written (read-only or damaged filesystem) must not keep
+  # the boiler from being controlled: log to stderr, which systemd puts in the journal.
+  fh = logging.StreamHandler(sys.stderr)
+  sys.stderr.write('Cannot log to %s (%s), logging to stderr instead\n' % (LOG_DIR, e))
+fh.setLevel(logging.INFO)
 fh.setFormatter(formatter)
 logger.addHandler(fh)
 

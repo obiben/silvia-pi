@@ -9,7 +9,7 @@ Enabled automatically when not on Linux, or explicitly with SILVIA_SIM=1.
 import os
 import sys
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+from paths import BASE_DIR
 
 SIM = bool(os.environ.get('SILVIA_SIM')) or not sys.platform.startswith('linux')
 

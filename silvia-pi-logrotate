@@ -1,6 +1,7 @@
-# Installed to /etc/logrotate.d/silvia-pi by setup.sh.
-# Covers the app log and any leftover date-named logs from older versions.
-/home/pi/silvia-pi/logs/*.log {
+# Installed to /etc/logrotate.d/silvia-pi by make install.
+# The first path is where the service logs (SILVIA_DATA_DIR in the unit); the
+# second covers logs left in the checkout by older versions.
+/var/lib/silvia-pi/logs/*.log /home/pi/silvia-pi/logs/*.log {
   daily
   maxsize 10M
   rotate 14

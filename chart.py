@@ -255,20 +255,38 @@ class Chart(object):
 
   # ------------------------------------------------------------------- pygame
 
+  _fb = None   # the PiTFT framebuffer; stays None in the simulation, which has a window
+
   @staticmethod
   def start_pygame():
     if not SIM:
-      os.putenv('SDL_FBDEV', '/dev/fb1')
-    pygame.init()
-    pygame.display.set_mode(LCD_SIZE, pygame.DOUBLEBUF)
+      # SDL 2 cannot open a framebuffer itself: draw off-screen and let
+      # framebuffer.py copy each finished frame to the PiTFT (see present()).
+      os.environ['SDL_VIDEODRIVER'] = 'dummy'
+    # Only what the GUI uses: pygame.init() would also bring up audio and joysticks.
+    pygame.display.init()
+    pygame.font.init()
+    pygame.display.set_mode(LCD_SIZE)
     if SIM:
       pygame.display.set_caption('silvia-pi SIM  [Up/Down: temp  B: boost  Space: on/off (hold: timer menu)  S: screenshot]')
     else:
-      pygame.mouse.set_visible(False)
+      from framebuffer import Framebuffer
+      Chart._fb = Framebuffer.detect(LCD_SIZE)
 
   @staticmethod
   def stop_pygame():
+    if Chart._fb is not None:
+      Chart._fb.close()
+      Chart._fb = None
     pygame.quit()
+
+  @staticmethod
+  def present(screen):
+    """Show the finished frame: on the PiTFT, or in the simulation window."""
+    if Chart._fb is not None:
+      Chart._fb.show(screen)
+    else:
+      pygame.display.flip()
 
   # --------------------------------------------------------------------- data
 
@@ -316,7 +334,7 @@ class Chart(object):
     screen = pygame.display.get_surface()
     if self._state.get('menu') is not None:
       self._draw_menu(screen)
-      pygame.display.flip()
+      self.present(screen)
       return
     step = self._update_range()
 
@@ -332,7 +350,7 @@ class Chart(object):
     self._draw_fault(screen)
     screen.blit(self._labels_when_on if self._state['on'] else self._labels_when_off, (0, 0))
     self._draw_pen(screen)
-    pygame.display.flip()
+    self.present(screen)
 
   def _draw_grid(self, screen, step):
     # Horizontal rules every `step` degrees, fainter half-steps between.

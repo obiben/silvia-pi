@@ -62,6 +62,29 @@ High-level circuit diagram:
 
 Install Raspbian and configure Wi-Fi and timezone.
 
+#### Display
+The GUI needs no SDL framebuffer driver, so it runs with pygame 1.9 or 2. On the Pi it draws
+off-screen and `framebuffer.py` copies each frame to the PiTFT's framebuffer. The device is the
+one whose resolution is 320x240, else `/dev/fb1`; set `SILVIA_FBDEV=/dev/fbN` in the service to
+force one. The log lists the framebuffers it found at start-up.
+
+#### Power loss
+The machine is usually switched off by cutting its power, so:
+* Settings are saved by writing a new file and renaming it over `conf.json`: a power cut leaves
+  the old settings or the new ones, never a half-written file. A missing or damaged file is
+  ignored and the defaults are used.
+* The service writes only to `/var/lib/silvia-pi` (`SILVIA_DATA_DIR`): the saved `conf.json`
+  and `logs/`. The checkout is only read; its `conf.json` is the starting point until
+  something is saved. Without `SILVIA_DATA_DIR`, as on a desktop, both stay in the checkout.
+* If that directory cannot be written, the controller keeps running: it logs to the journal and
+  setting changes last until the next restart.
+
+That leaves the system free to be made read-only, with `/var/lib/silvia-pi` on a small partition
+of its own, so that a power cut can at worst damage the settings and logs. Two things to know
+when doing that: the update entry of the timer menu runs `git pull` in the checkout, so the
+checkout has to be somewhere writable for an update to survive a reboot; and the on/off timer
+needs the clock, which a Pi only has once the network is up.
+
 #### silvia-pi Software Installation Instructions
 
 *** Outdated ***

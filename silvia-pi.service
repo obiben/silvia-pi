@@ -7,7 +7,13 @@ Type=simple
 User=root
 WorkingDirectory=/home/pi/silvia-pi
 ExecStart=/home/pi/silvia-pi/silvia-pi.py
-# Status-line prints go to the journal; the detailed log stays in logs/<date>.log
+# Everything the program writes (saved settings, logs/) goes to /var/lib/silvia-pi,
+# which systemd creates. The checkout is only read, so it can be on a read-only
+# filesystem; put /var/lib/silvia-pi on its own small partition to keep the
+# writes away from the system (see "Power loss" in the README).
+StateDirectory=silvia-pi
+Environment=SILVIA_DATA_DIR=/var/lib/silvia-pi
+# Status-line prints go to the journal; the detailed log is /var/lib/silvia-pi/logs/silvia-pi.log
 StandardOutput=journal
 StandardError=journal
 # Come back no matter how we died (crash, killed child, Manager process gone...)

@@ -17,7 +17,9 @@ PYTHON      ?= python
 INSTALL_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 UNIT_DST    := /etc/systemd/system/$(SERVICE).service
 LOGROTATE_DST := /etc/logrotate.d/$(SERVICE)
-LOG_DIR     := $(INSTALL_DIR)/logs
+# Must match StateDirectory / SILVIA_DATA_DIR in silvia-pi.service
+DATA_DIR    := /var/lib/silvia-pi
+LOG_DIR     := $(DATA_DIR)/logs
 
 .PHONY: install uninstall start stop restart status logs journal enable disable check-root sim sim-deps
 
