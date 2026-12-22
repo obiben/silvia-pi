@@ -1,9 +1,8 @@
 #!/usr/bin/python3
+import json
 import logging
 import os
 import threading
-
-import jsonpickle
 
 from paths import BASE_DIR, DATA_DIR
 
@@ -15,6 +14,13 @@ filename = os.path.join(DATA_DIR, 'conf.json')
 defaults_filename = os.path.join(BASE_DIR, 'conf.json')
 
 _save_lock = threading.Lock()   # button callbacks run on separate threads
+
+
+# conf.json is a flat JSON object of the settings. It used to be written with
+# jsonpickle, whose only addition was this marker; it is still written so that
+# an older version of the program can read the file, and ignored when reading.
+# (Plain json because importing jsonpickle takes almost 5 s on a Pi Zero.)
+_MARKER = {'py/object': 'config.Config'}
 
 
 class Config:
@@ -73,7 +79,7 @@ class Config:
                 if not os.path.isdir(directory):
                     os.makedirs(directory)
                 with open(tmp, 'w') as f:
-                    f.write(jsonpickle.encode(self))
+                    f.write(json.dumps(dict(_MARKER, **self.__dict__)))
                     f.flush()
                     os.fsync(f.fileno())
                 os.replace(tmp, filename)
@@ -99,11 +105,12 @@ def _sync_directory(directory):
 
 
 def _read(path):
+    """The settings in the file, as a dict."""
     with open(path, 'r') as f:
-        loaded = jsonpickle.decode(f.read())
-    if not isinstance(loaded, Config):
-        raise ValueError('%s does not hold a Config' % path)
-    return loaded
+        loaded = json.load(f)
+    if not isinstance(loaded, dict):
+        raise ValueError('%s does not hold a settings object' % path)
+    return dict((key, value) for key, value in loaded.items() if not key.startswith('py/'))
 
 
 def _load():
@@ -122,7 +129,7 @@ def _load():
         if not os.path.exists(path):
             continue
         try:
-            conf.__dict__.update(_read(path).__dict__)
+            conf.__dict__.update(_read(path))
             logger.info('Settings loaded from %s', path)
             return conf
         except Exception:

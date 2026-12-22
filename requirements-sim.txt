@@ -2,4 +2,3 @@
 #   pip install -r requirements-sim.txt    (or: make sim-deps)
 #   python silvia-pi.py                    (or: make sim)
 pygame
-jsonpickle

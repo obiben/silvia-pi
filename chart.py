@@ -12,8 +12,27 @@ import math
 from datetime import datetime
 import os
 import random
+import sys
 import time
-import pygame
+
+# "import pygame" loads every optional part of pygame, each of which it can do
+# without. The chart uses none of the ones below, and on a Pi Zero they cost
+# more than half of pygame's 6 s import (numpy alone, wanted by surfarray, is
+# 3 s). A None entry in sys.modules makes the import fail at once, which pygame
+# takes as "not available". The entries are removed again afterwards so that
+# nothing else in this process is affected.
+_SKIPPED = [name for name in ('numpy', 'pkg_resources', 'pygame.mixer', 'pygame.mixer_music',
+                              'pygame.sndarray', 'pygame.surfarray')
+            if name not in sys.modules]
+for _name in _SKIPPED:
+  sys.modules[_name] = None
+try:
+  import pygame
+finally:
+  for _name in _SKIPPED:
+    if sys.modules.get(_name, False) is None:
+      del sys.modules[_name]
+
 from simulation import SIM, BASE_DIR
 import buttons
 

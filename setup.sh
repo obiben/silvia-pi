@@ -24,7 +24,7 @@ apt-get update
 # No recommended packages: pygame's would bring in a desktop's worth (GTK, icon
 # themes, Mesa), several hundred MB that a headless controller never loads.
 apt-get install -y --no-install-recommends git make logrotate \
-  python3 python3-pygame python3-jsonpickle python3-gpiozero
+  python3 python3-pygame python3-gpiozero
 
 # RPi.GPIO comes from python3-rpi-lgpio or python3-rpi.gpio depending on the OS
 # release, and the two conflict: keep whichever is there, else try them in turn.
@@ -39,7 +39,7 @@ fi
 
 echo "Checking the Python modules..."
 missing=0
-for module in pygame jsonpickle gpiozero RPi.GPIO; do
+for module in pygame gpiozero RPi.GPIO; do
   if have_module "$module"; then
     echo "  $module ok"
   else

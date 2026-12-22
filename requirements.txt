@@ -5,7 +5,6 @@
 # takes very long on a Pi Zero). This file is for a virtualenv or another OS.
 # To run the simulation on a desktop, requirements-sim.txt is enough.
 pygame
-jsonpickle
 gpiozero
 # Any module that provides RPi.GPIO will do, e.g. rpi-lgpio on newer kernels.
 RPi.GPIO
