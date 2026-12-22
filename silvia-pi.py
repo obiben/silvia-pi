@@ -120,6 +120,7 @@ if __name__ == '__main__':
   pidstate['avgpid'] = 0.
   pidstate['temp'] = 0.
   pidstate['heating'] = False
+  pidstate['duty'] = 0.           # percent of each cycle the relay is closed, published by heat.py
   pidstate['steam'] = False       # boiler above the steam threshold: relay held open, icon shown
   pidstate['avgtemp'] = None
   pidstate['exit'] = False

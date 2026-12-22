@@ -51,6 +51,7 @@ class Heat(object):
     self._state = state
     self._stale_logged = False
     self._rise_window = None   # (start_time, start_temp) while at high duty
+    self._duty = None          # last value published to state['duty']
     self._timer = Timer(state)
     self.setup()
 
@@ -129,6 +130,16 @@ class Heat(object):
     for pin in he_pins:
       GPIO.output(pin, 1 if on else 0)
 
+  def _publish_duty(self, duty):
+    """state['duty']: the percentage of each cycle the relay is actually closed.
+
+    For the chart. state['heating'] flips within a cycle shorter than the
+    chart's refresh, so sampling it there says little about the power applied.
+    """
+    if duty != self._duty:
+      self._duty = duty
+      self._state['duty'] = duty
+
   def run(self):
     logger.info('Heat control loop started')
     while True:
@@ -138,6 +149,7 @@ class Heat(object):
 
       if not self._state['on']:
         self._relay(0)
+        self._publish_duty(0.0)
         self._state['steam'] = False
         self._rise_window = None
         sleep(1)
@@ -145,6 +157,7 @@ class Heat(object):
 
       if not self.safe_to_heat(now):
         self._relay(0)
+        self._publish_duty(0.0)
         self._rise_window = None
         sleep(max_sleep)
         continue
@@ -154,7 +167,9 @@ class Heat(object):
       self.check_rise(now, duty)
       if self._state.get('fault'):
         self._relay(0)
+        self._publish_duty(0.0)
         continue
+      self._publish_duty(duty)
 
       if duty >= 100.0:
         self._relay(1)

@@ -65,7 +65,9 @@ INK         = (255, 255, 255)  # default text, and the temperature trace
 INK_SOFT    = (150, 150, 150)  # secondary text: axis numbers, timer, clock
 TRACE_GLOW  = (110, 110, 110)  # wider stroke under the trace, softens its edges
 RED_INK     = (225, 70, 58)
-HEAT_RED    = (190, 45, 35)    # heater-on line along the bottom edge
+HEAT_RED    = (112, 22, 16)    # heater duty bar along the bottom edge: dark, so it stays in the background
+HEAT_BAR_PX = 10               # its height at 100% duty; 0% draws nothing
+HEAT_AVG_SECONDS = 2.0         # the duty shown at each point is the average over this long
 RED_FAINT   = (110, 48, 42)    # target line while the machine is off
 # PID terms: pale washes under the main trace, each with its own tiny label.
 PID_TERMS = [
@@ -112,7 +114,8 @@ class Chart(object):
     self._px_per_sample = PEN_X / float(self._len - 1)
     self._lo, self._hi = None, None        # current y range, smoothed
     self._terms = dict((key, [0.0] * self._len) for _, key, _ in PID_TERMS)
-    self._heat = [False] * self._len       # heater on/off per sample
+    self._duty = [0.0] * self._len         # heater duty (percent) per sample
+    self._duty_window = max(1, int(round(HEAT_AVG_SECONDS / refresh_rate)))   # samples averaged per point
     self._tlo, self._thi = None, None      # PID terms share a separate, smoothed range
     self._overlay = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
 
@@ -198,9 +201,9 @@ class Chart(object):
   def add_temp(self, temp):
     self._data.append(temp)
     self._target.append(self._state['settemp'])
-    self._heat.append(bool(self._state.get('heating', False)))
-    if len(self._heat) > self._len:
-      del self._heat[0]
+    self._duty.append(max(0.0, min(100.0, float(self._state.get('duty') or 0.0))))
+    if len(self._duty) > self._len:
+      del self._duty[0]
     for _, key, _ in PID_TERMS:
       hist = self._terms[key]
       hist.append(max(-PID_CLIP, min(PID_CLIP, float(self._state.get(key) or 0.0))))
@@ -242,12 +245,12 @@ class Chart(object):
 
     screen.blit(self._background, (0, 0))
     self._draw_grid(screen, step)
+    self._draw_heat(screen)      # first, so everything else is drawn over it
     self._draw_terms(screen)
     self._draw_target(screen)
     self._draw_trace(screen)
     self._draw_stamp(screen)
     self._draw_steam(screen)
-    self._draw_heat(screen)
     self._draw_legend(screen)
     self._draw_fault(screen)
     screen.blit(self._labels_when_on if self._state['on'] else self._labels_when_off, (0, 0))
@@ -294,19 +297,26 @@ class Chart(object):
         pygame.draw.lines(overlay, color + (PID_ALPHA,), False, pts, 2)
     screen.blit(overlay, (0, 0))
 
+  def _recent_duty(self, i):
+    """Average duty (percent) over the HEAT_AVG_SECONDS up to and including sample i."""
+    window = self._duty[max(0, i + 1 - self._duty_window):i + 1]
+    return sum(window) / len(window)
+
   def _draw_heat(self, screen):
-    """Dark red line along the bottom edge, present only while the heater was on."""
-    y = LCD_HEIGHT - 2
-    start = None
-    for i, on in enumerate(self._heat):
-      x = int(i * self._px_per_sample)
-      if on and start is None:
-        start = x
-      elif not on and start is not None:
-        pygame.draw.line(screen, HEAT_RED, (start, y), (x, y), 2)
-        start = None
-    if start is not None:
-      pygame.draw.line(screen, HEAT_RED, (start, y), (PEN_X, y), 2)
+    """Heater power as a dark red band along the bottom edge.
+
+    Its height at each point in time is the average duty over the preceding
+    HEAT_AVG_SECONDS: HEAT_BAR_PX at full power, nothing when off, and at
+    least one pixel for any power at all so that a low holding duty still shows.
+    """
+    for i in range(len(self._duty)):
+      duty = self._recent_duty(i)
+      if duty <= 0.0:
+        continue
+      height = max(1, int(round(HEAT_BAR_PX * duty / 100.0)))
+      x0 = int(i * self._px_per_sample)
+      x1 = min(PEN_X, int((i + 1) * self._px_per_sample))
+      screen.fill(HEAT_RED, (x0, LCD_HEIGHT - height, max(1, x1 - x0), height))
 
   def _draw_legend(self, screen):
     """Coloured term names in a row, bottom left, clear of the axis numbers."""
@@ -484,7 +494,7 @@ class Chart(object):
                      (int(tip[0] + nx * 0.5), int(tip[1] + ny * 0.5)), 1)
     # Nib: a white point where the trace is being drawn.
     pygame.draw.circle(screen, INK, tip, 2)
-    if self._state.get('heating', False):
+    if self._recent_duty(len(self._duty) - 1) > 0.0:   # heating: a red bead beside the nib
       pygame.draw.circle(screen, RED_INK, (tip[0] + 3, tip[1] - 3), 1)
 
   # ------------------------------------------------------------------- loop
