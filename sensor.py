@@ -4,6 +4,7 @@ from math import isnan
 from simulation import SIM
 import PID as PID
 from config import config as conf
+from recorder import Recorder
 
 import logging
 logger = logging.getLogger('silvia.sensor')
@@ -41,6 +42,7 @@ class Sensor(object):
     self._lastsettemp = state['settemp']
     self._lasttime = time()
     self._sleeptime = 0
+    self._recorder = Recorder(state)   # writes a CSV for tuning while switched on (see recorder.py)
 
   def run(self, verbose=False):
     logger.info('PID loop started')
@@ -59,6 +61,10 @@ class Sensor(object):
       self.update_target_temp()
       self.update_pid()
       self.update_state(temp)
+      self._recorder.sample(lambda: dict(
+        raw=float(temp), avg=float(self._avgtemp), target=float(self._lastsettemp),
+        p=float(self._pid.PTerm), i=float(self._pid.ITerm * conf.Ic), d=float(self._pid.DTerm * conf.Dc),
+        s=float(min(self._pid.STerm, 999.0)), output=float(min(self._pid.output, 999.0))))
 
       if verbose:
         print(self._state)

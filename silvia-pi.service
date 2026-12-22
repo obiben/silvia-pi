@@ -1,6 +1,5 @@
 [Unit]
 Description=silvia-pi espresso machine PID controller
-After=multi-user.target
 
 [Service]
 Type=simple

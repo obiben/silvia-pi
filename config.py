@@ -53,8 +53,8 @@ class Config:
         self.Pc = 4
         self.Ic = 0.3
         self.Dc = 60.0
-        self.Sc = 0.5
-        self.windup = 20.0
+        self.Sc = 1.0
+        self.windup = 60.0
 
         #Web/REST Server Options
         self.port = 8080

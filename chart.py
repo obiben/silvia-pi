@@ -47,6 +47,7 @@ LCD_SIZE = (LCD_WIDTH, LCD_HEIGHT)
 BUTTON_Y = [48, 106, 164, 222]
 BUTTON_LABELS = ['t+', 't-', 'boost', None]   # last one reads 'off' while on and 'on' while off
 MENU_LABELS = ['+15', '-15', 'next', 'save']  # the same buttons while the timer menu is open
+RECORDING_LABEL = 'mark'                      # replaces 'boost' while recorder.py is recording
 MENU_ROWS = [('on at', 'timer_on'), ('off at', 'timer_off'), ('timer', 'timer_enabled'), ('update', 'update')]
 
 PEN_X = 250                                   # where the nib sits on the paper
@@ -76,7 +77,7 @@ PID_TERMS = [
   ('D',   'dterm',  (150, 70, 180)),
   ('out', 'pidval', (210, 120, 30)),
 ]
-PID_ALPHA = 95
+PID_ALPHA = 95     # how strongly they show, out of 255
 PID_CLIP = 100.0   # terms beyond this run along the edge; keeps start-up spikes from flattening the view
 
 STEEL       = (72, 74, 80)     # gunmetal needle
@@ -105,7 +106,13 @@ class Chart(object):
   def __init__(self, refresh_rate, span, state):
     self._last_on_state = None
     logger.info('GUI constructor')
-    self._state = state
+    # `state` is shared with the other processes and every read of it is a
+    # round trip to the manager process. Each frame therefore works from one
+    # snapshot (self._state, a plain dict) taken at its start; only the button
+    # handlers of the simulation are given the shared one, as they write to it.
+    self._shared = state
+    self._state = state.copy()
+    self._texts = {}                       # rendered text, see _text()
     self._len = int(span / refresh_rate)
     self._data = [self._state['temp'] for x in range(self._len)]
     self._target = [self._state['settemp'] for x in range(self._len)]
@@ -117,7 +124,10 @@ class Chart(object):
     self._duty = [0.0] * self._len         # heater duty (percent) per sample
     self._duty_window = max(1, int(round(HEAT_AVG_SECONDS / refresh_rate)))   # samples averaged per point
     self._tlo, self._thi = None, None      # PID terms share a separate, smoothed range
-    self._overlay = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
+    # Pre-mixed with the background, so the lines need no transparent layer.
+    self._term_colors = dict(
+      (key, tuple(int(b + (c - b) * PID_ALPHA / 255.0) for c, b in zip(color, BACKGROUND)))
+      for _, key, color in PID_TERMS)
 
     # Bold throughout: the Regular weight is too fine to read at 320x240.
     self._font_small = _font(15, FONT_BOLD_PATH)
@@ -126,8 +136,12 @@ class Chart(object):
 
     self._background = self._make_background()
     # Two pre-rendered sheets: the power button is labelled with what pressing it will do.
-    self._labels_when_on = self._make_labels([t or 'off' for t in BUTTON_LABELS])
-    self._labels_when_off = self._make_labels([t or 'on' for t in BUTTON_LABELS])
+    # Keyed by (machine on, recording): while recording, boost becomes mark.
+    self._labels = {}
+    for on in (True, False):
+      for recording in (True, False):
+        texts = [RECORDING_LABEL if (recording and t == 'boost') else t for t in BUTTON_LABELS]
+        self._labels[(on, recording)] = self._make_labels([t or ('off' if on else 'on') for t in texts])
     self._labels_menu = self._make_labels(MENU_LABELS)
     self._power_down = None                # SIM: when the space bar went down, to tell a hold from a press
     logger.info('Constructor done')
@@ -145,11 +159,21 @@ class Chart(object):
       pygame.draw.line(background, GRID, (0, y), (LCD_WIDTH, y))
     return background
 
+  def _text(self, font, text, color):
+    """font.render(), remembered: most text is the same from one frame to the next."""
+    key = (id(font), text, color)
+    surface = self._texts.get(key)
+    if surface is None:
+      if len(self._texts) > 300:           # changing text (temperatures) would pile up
+        self._texts.clear()
+      surface = self._texts[key] = font.render(text, True, color)
+    return surface
+
   def _make_labels(self, texts):
     """Handwritten button labels, pre-rendered once per screen."""
     labels = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
     for text, y in zip(texts, BUTTON_Y):
-      txt = self._font_label.render(text, True, INK)
+      txt = self._text(self._font_label, text, INK)
       rect = txt.get_rect(midright=(LCD_WIDTH - 6, y))
       labels.blit(txt, rect)
       # a little hand-drawn arrow pointing at the button
@@ -198,7 +222,13 @@ class Chart(object):
   def set_data(self, data):
     self._data = data
 
-  def add_temp(self, temp):
+  def add_temp(self, temp=None):
+    """Take one sample of the shared state (temp overrides its temperature) and draw a frame."""
+    self._state = self._shared.copy()
+    if temp is None:
+      temp = self._state['temp']
+    else:
+      self._state['temp'] = temp
     self._data.append(temp)
     self._target.append(self._state['settemp'])
     self._duty.append(max(0.0, min(100.0, float(self._state.get('duty') or 0.0))))
@@ -253,7 +283,11 @@ class Chart(object):
     self._draw_steam(screen)
     self._draw_legend(screen)
     self._draw_fault(screen)
-    screen.blit(self._labels_when_on if self._state['on'] else self._labels_when_off, (0, 0))
+    recording = bool(self._state.get('recording'))
+    screen.blit(self._labels[(bool(self._state['on']), recording)], (0, 0))
+    if recording:
+      rec = self._text(self._font_small, 'rec', RED_INK)
+      screen.blit(rec, rec.get_rect(bottomright=(PEN_X - 6, LCD_HEIGHT - 4)))
     self._draw_pen(screen)
     self.present(screen)
 
@@ -267,7 +301,7 @@ class Chart(object):
     while v <= self._hi:
       y = self._y(v)
       pygame.draw.line(screen, INK_SOFT, (0, y), (3, y))
-      txt = self._font_small.render('%g' % v, True, INK_SOFT)
+      txt = self._text(self._font_small, '%g' % v, INK_SOFT)
       screen.blit(txt, (6, y - txt.get_height() + 2))
       v += step
 
@@ -288,14 +322,11 @@ class Chart(object):
     def y_of(v):
       return int(round(bottom - (bottom - top) * (v - self._tlo) / span))
 
-    overlay = self._overlay
-    overlay.fill((0, 0, 0, 0))
-    for _, key, color in PID_TERMS:
+    for _, key, _ in PID_TERMS:
       hist = self._terms[key]
       pts = [(int(i * self._px_per_sample), y_of(v)) for i, v in enumerate(hist)]
       if len(pts) >= 2:
-        pygame.draw.lines(overlay, color + (PID_ALPHA,), False, pts, 2)
-    screen.blit(overlay, (0, 0))
+        pygame.draw.lines(screen, self._term_colors[key], False, pts, 2)
 
   def _recent_duty(self, i):
     """Average duty (percent) over the HEAT_AVG_SECONDS up to and including sample i."""
@@ -324,7 +355,7 @@ class Chart(object):
     y = LCD_HEIGHT - 4
     for name, _, color in PID_TERMS:
       pale = tuple(int(c * 0.7 + b * 0.3) for c, b in zip(color, BACKGROUND))
-      tag = self._font_small.render(name, True, pale)
+      tag = self._text(self._font_small, name, pale)
       screen.blit(tag, (x, y - tag.get_height()))
       x += tag.get_width() + 10
 
@@ -354,24 +385,24 @@ class Chart(object):
 
   def _draw_stamp(self, screen):
     temp = self._state['temp']
-    txt = self._font_stamp.render(u'%.1f°' % temp, True, INK)
+    txt = self._text(self._font_stamp, u'%.1f°' % temp, INK)
     screen.blit(txt, (34, 2))
     # Target in the top right corner, above the button labels.
-    sub = self._font_small.render(u'cible %.1f°' % self._state['settemp'], True, RED_INK)
+    sub = self._text(self._font_small, u'cible %.1f°' % self._state['settemp'], RED_INK)
     screen.blit(sub, sub.get_rect(topright=(LCD_WIDTH - 6, 2)))
     if self._state.get('timer_enabled'):
-      tmr = self._font_small.render('%s - %s' % (self._state['timer_on'], self._state['timer_off']), True, INK_SOFT)
+      tmr = self._text(self._font_small, '%s - %s' % (self._state['timer_on'], self._state['timer_off']), INK_SOFT)
       screen.blit(tmr, tmr.get_rect(topright=(LCD_WIDTH - 6, 2 + sub.get_height() - 2)))
     if not self._state['on'] and not self._state.get('fault'):   # the fault notice says it instead
-      off = self._font_label.render('machine off', True, RED_INK)
+      off = self._text(self._font_label, 'machine off', RED_INK)
       screen.blit(off, (36, txt.get_height() - 2))
 
   def _draw_menu(self, screen):
     """The timer menu: on time, off time, enabled, with the chosen row marked in red."""
     screen.blit(self._background, (0, 0))
-    title = self._font_stamp.render('timer', True, INK)
+    title = self._text(self._font_stamp, 'timer', INK)
     screen.blit(title, (34, 2))
-    clock = self._font_small.render('now %s' % datetime.now().strftime('%H:%M'), True, INK_SOFT)
+    clock = self._text(self._font_small, 'now %s' % datetime.now().strftime('%H:%M'), INK_SOFT)
     screen.blit(clock, clock.get_rect(topright=(LCD_WIDTH - 6, 2)))
     chosen = self._state['menu']
     for i, (name, key) in enumerate(MENU_ROWS):
@@ -385,8 +416,8 @@ class Chart(object):
         value = 'enabled' if self._state[key] else 'disabled'
       else:
         value = self._state[key]
-      screen.blit(self._font_label.render(name, True, INK), (40, y + 8))
-      txt = font.render(value, True, color)
+      screen.blit(self._text(self._font_label, name, INK), (40, y + 8))
+      txt = self._text(font, value, color)
       screen.blit(txt, (118, y + (self._font_stamp.get_height() - txt.get_height()) // 2))
       if i == chosen:
         # a hand-drawn arrow at the chosen row
@@ -440,9 +471,9 @@ class Chart(object):
     pad = 8
     left, right = 10, PEN_X - 10
     width = right - left
-    head = self._font_label.render('FAULT - heating disabled', True, RED_INK)
-    reason = [self._font_small.render(l, True, INK) for l in self._wrap(fault, self._font_small, width - 2 * pad)]
-    reset = [self._font_small.render(l, True, RED_INK)
+    head = self._text(self._font_label, 'FAULT - heating disabled', RED_INK)
+    reason = [self._text(self._font_small, l, INK) for l in self._wrap(fault, self._font_small, width - 2 * pad)]
+    reset = [self._text(self._font_small, l, RED_INK)
              for l in self._wrap('press on to reset and start heating again', self._font_small, width - 2 * pad)]
     gap = 3
     height = 2 * pad + head.get_height() + gap + sum(r.get_height() for r in reason) + gap + sum(r.get_height() for r in reset)
@@ -507,7 +538,7 @@ class Chart(object):
       pygame.K_b: buttons.boost,
     }
     if key in actions:
-      actions[key](self._state)
+      actions[key](self._shared)
     elif key == pygame.K_s:
       self.screenshot('sim-screenshot.png')
 
@@ -521,12 +552,15 @@ class Chart(object):
     # SILVIA_SIM_SCREENSHOT_DELAY seconds (default 20).
     auto_shot = os.environ.get('SILVIA_SIM_SCREENSHOT') if SIM else None
     auto_shot_at = time.time() + float(os.environ.get('SILVIA_SIM_SCREENSHOT_DELAY', 20))
+    period = self._refresh_rate
+    frames, busy, worst, report_at = 0, 0.0, 0.0, 100   # how long frames take, for the log
     try:
       while not crashed:
+        started = time.time()
         if auto_shot and time.time() > auto_shot_at:
           self.screenshot(auto_shot)
           auto_shot = None
-        self.add_temp(self._state['temp'])
+        self.add_temp()
         for event in pygame.event.get():
           if event.type == pygame.QUIT:
             crashed = True
@@ -537,12 +571,24 @@ class Chart(object):
               self.handle_sim_key(event.key)
           elif SIM and event.type == pygame.KEYUP and event.key == pygame.K_SPACE:
             self._power_down = None
-            buttons.power_released(self._state)
+            buttons.power_released(self._shared)
         # SIM: the space bar held for HOLD_SECONDS acts like holding the power button
         if self._power_down is not None and time.time() - self._power_down >= buttons.HOLD_SECONDS:
           self._power_down = None
-          buttons.power_held(self._state)
-        time.sleep(self._refresh_rate)
+          buttons.power_held(self._shared)
+        # Keep a steady frame period whatever the drawing took, but always give
+        # up a good part of it: this process shares one core with the heater's
+        # timing loop on a Pi Zero and must not crowd it out.
+        took = time.time() - started
+        frames += 1
+        busy += took
+        worst = max(worst, took)
+        if frames >= report_at:
+          logger.info('Frames take %.0f ms on average, %.0f ms at worst (one every %.0f ms asked for)',
+                      1000 * busy / frames, 1000 * worst, 1000 * period)
+          frames, busy, worst = 0, 0.0, 0.0
+          report_at = int(3600 / period)     # first report early, then hourly
+        time.sleep(max(period - took, period * 0.3))
     except Exception:
       logger.exception('GUI loop crashed')
     except KeyboardInterrupt:

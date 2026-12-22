@@ -109,6 +109,12 @@ def boost(state):
   if in_menu(state):
     state['menu'] = (state['menu'] + 1) % len(MENU_FIELDS)
     return
+  if state.get('recording'):
+    # Recording for tuning: flag this moment (pump on) instead of boosting,
+    # which would disturb the very response being measured. See recorder.py.
+    logger.info("Mark button pressed")
+    state['mark'] = time()
+    return
   logger.info("Heating for 5 seconds")
   state['boost'] = time() + 5
 

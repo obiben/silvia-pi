@@ -83,6 +83,13 @@ when doing that: the update entry of the timer menu runs `git pull` in the check
 checkout has to be somewhere writable for an update to survive a reboot; and the on/off timer
 needs the clock, which a Pi only has once the network is up.
 
+#### Recording for tuning
+`sudo make record` starts writing every PID sample (raw and averaged temperature, target, the
+P, I, D and S terms, the output and the duty actually applied) to a CSV file in
+`/var/lib/silvia-pi/recordings/`; `sudo make record-stop` ends it. The screen shows `rec`, and
+the boost button reads `mark`: it then flags that moment in the file (press it as the pump
+starts) instead of boosting. A recording stops by itself after 30 minutes. See `recorder.py`.
+
 #### silvia-pi Software Installation Instructions
 
 With Raspberry Pi OS Lite installed, Wi-Fi configured and the PiTFT set up as a framebuffer,

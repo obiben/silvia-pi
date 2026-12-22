@@ -63,7 +63,11 @@ def pygame_gui(lock, state):
 
   try:
     Chart.start_pygame()
-    c = Chart(0.5, 30, state)
+    # Seconds between frames, from conf.json (0.2 = 5 frames a second). The chart
+    # always shows the last 30 seconds, whatever the rate.
+    from config import config as conf
+    refresh = min(2.0, max(0.05, float(getattr(conf, 'refresh_rate', 0.2))))
+    c = Chart(refresh, 30, state)
     c.run()
   except Exception:
     logger.exception('GUI crashed')
@@ -132,6 +136,8 @@ if __name__ == '__main__':
   pidstate['boost'] = 0
   pidstate['on'] = True
   pidstate['gui_on'] = False
+  pidstate['recording'] = False   # recorder.py is writing a CSV; the boost button then only marks
+  pidstate['mark'] = 0            # time() of the last mark
   pidstate['fault'] = None        # latched safety fault text, cleared by the toggle button
   pidstate['last_update'] = 0     # time() of the last valid sensor reading
   logger.info('Main process started%s', ' (SIMULATION, no hardware)' if SIM else '')

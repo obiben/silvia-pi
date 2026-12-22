@@ -6,6 +6,9 @@
 #   make logs             follow the app log
 #   make journal          follow the systemd journal (stderr / tracebacks)
 #   sudo make restart     restart the service (after editing code)
+#   sudo make record      start recording temperature, PID terms and duty to a CSV for tuning;
+#                         while recording, the boost button marks the moment instead (see recorder.py)
+#   sudo make record-stop stop recording and list the recordings
 #   make sim              run on a desktop with simulated hardware (no sudo)
 #                         inject sensor faults to watch the safeguards trip, e.g.
 #                           SILVIA_SIM_FAULT=stuck SILVIA_SIM_START=60 make sim
@@ -21,7 +24,7 @@ LOGROTATE_DST := /etc/logrotate.d/$(SERVICE)
 DATA_DIR    := /var/lib/silvia-pi
 LOG_DIR     := $(DATA_DIR)/logs
 
-.PHONY: install uninstall start stop restart status logs journal enable disable check-root sim sim-deps
+.PHONY: install uninstall start stop restart status logs journal enable disable check-root sim sim-deps record record-stop
 
 sim:
 	SILVIA_SIM=1 $(PYTHON) $(INSTALL_DIR)/silvia-pi.py
@@ -62,6 +65,16 @@ status:
 
 logs:
 	tail -f $(LOG_DIR)/silvia-pi.log
+
+record: check-root
+	touch $(DATA_DIR)/record
+	@echo "Recording. The screen shows 'rec'; press the mark button as the pump starts."
+	@echo "Stop with: sudo make record-stop"
+
+record-stop: check-root
+	rm -f $(DATA_DIR)/record
+	@sleep 1
+	@ls -l $(DATA_DIR)/recordings/ 2>/dev/null || echo "No recordings yet"
 
 journal:
 	journalctl -u $(SERVICE) -f
