@@ -1,17 +1,16 @@
 #!/usr/bin/python
 """Seismograph-style temperature chart for the PiTFT.
 
-Everything is drawn procedurally with pygame: a strip of old, creased chart
-paper scrolls right-to-left while the tip of a long brass needle (hinged
-somewhere off-screen) traces the boiler temperature in ink. The target is a
-red ruled line and the four PiTFT buttons are labelled by hand down the
-right-hand margin.
+Everything is drawn procedurally with pygame, light on dark so the screen is
+not glaring: a black background with a few fixed, dark grey horizontal lines,
+over which the tip of a long needle (hinged somewhere off-screen) traces the
+boiler temperature in white. The target is a red ruled line and the four PiTFT
+buttons are labelled by hand down the right-hand margin.
 """
 
 import math
 from datetime import datetime
 import os
-import random
 import sys
 import time
 
@@ -52,29 +51,22 @@ MENU_ROWS = [('on at', 'timer_on'), ('off at', 'timer_off'), ('timer', 'timer_en
 
 PEN_X = 250                                   # where the nib sits on the paper
 PEN_PIVOT = (LCD_WIDTH + 260, LCD_HEIGHT // 2)  # hinge is well off-screen to the right, mid-height
-SECONDS_PER_VLINE = 5
 
 # Handwritten face: Daniel by Daniel Midgley (see fonts/Daniel Midgley.txt).
 # FONT_PATH is the fallback weight; Bold is used for everything on screen.
 FONT_PATH = os.path.join(BASE_DIR, 'fonts', 'Daniel-Regular.otf')
 FONT_BOLD_PATH = os.path.join(BASE_DIR, 'fonts', 'Daniel-Bold.otf')
-# Scrolling paper artwork (any width, 240 px high, grid baked in). If missing or
-# unloadable, a paper texture is generated instead.
-PAPER_PATH = os.path.join(BASE_DIR, 'media', 'fullpaper_pale.jpg')
 
-# Palette
-PAPER       = (212, 186, 134)
-PAPER_LIGHT = (236, 218, 176)
-PAPER_DARK  = (150, 116, 68)
-INK         = (40, 28, 22)
-INK_SOFT    = (98, 70, 52)
-GRID        = (160, 118, 78)
-GRID_FAINT  = (186, 152, 108)
-RED_INK     = (150, 40, 32)
-HEAT_RED    = (112, 22, 16)    # heater-on line along the bottom edge
-RED_FAINT   = (196, 128, 118)
-COFFEE      = (104, 62, 22)
-WATER       = (132, 106, 62)
+# Palette: light on black
+BACKGROUND  = (0, 0, 0)
+GRID        = (48, 48, 48)     # the fixed horizontal lines
+GRID_LINES  = 10
+INK         = (255, 255, 255)  # default text, and the temperature trace
+INK_SOFT    = (150, 150, 150)  # secondary text: axis numbers, timer, clock
+TRACE_GLOW  = (110, 110, 110)  # wider stroke under the trace, softens its edges
+RED_INK     = (225, 70, 58)
+HEAT_RED    = (190, 45, 35)    # heater-on line along the bottom edge
+RED_FAINT   = (110, 48, 42)    # target line while the machine is off
 # PID terms: pale washes under the main trace, each with its own tiny label.
 PID_TERMS = [
   ('P',   'pterm',  (60, 100, 200)),
@@ -86,7 +78,7 @@ PID_ALPHA = 95
 PID_CLIP = 100.0   # terms beyond this run along the edge; keeps start-up spikes from flattening the view
 
 STEEL       = (72, 74, 80)     # gunmetal needle
-STEEL_DARK  = (28, 30, 34)
+STEEL_DARK  = (40, 42, 48)
 STEEL_LIGHT = (160, 166, 176)
 
 
@@ -107,15 +99,6 @@ def _nice_step(span, max_lines=7):
   return 100
 
 
-def _wobbly_polygon(cx, cy, radius, points=28, wobble=0.22):
-  pts = []
-  for k in range(points):
-    a = 2 * math.pi * k / points
-    r = radius * (1 + wobble * (random.random() - 0.5) * 2)
-    pts.append((int(cx + r * math.cos(a)), int(cy + r * math.sin(a))))
-  return pts
-
-
 class Chart(object):
   def __init__(self, refresh_rate, span, state):
     self._last_on_state = None
@@ -125,7 +108,7 @@ class Chart(object):
     self._data = [self._state['temp'] for x in range(self._len)]
     self._target = [self._state['settemp'] for x in range(self._len)]
     self._refresh_rate = refresh_rate
-    self._samples = 0                      # total samples seen, drives paper scroll
+    self._samples = 0                      # total samples seen
     self._px_per_sample = PEN_X / float(self._len - 1)
     self._lo, self._hi = None, None        # current y range, smoothed
     self._terms = dict((key, [0.0] * self._len) for _, key, _ in PID_TERMS)
@@ -133,18 +116,12 @@ class Chart(object):
     self._tlo, self._thi = None, None      # PID terms share a separate, smoothed range
     self._overlay = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
 
-    # Bold throughout: the Regular weight is too fine to read on the paper at 320x240.
+    # Bold throughout: the Regular weight is too fine to read at 320x240.
     self._font_small = _font(15, FONT_BOLD_PATH)
     self._font_label = _font(19, FONT_BOLD_PATH)
     self._font_stamp = _font(30, FONT_BOLD_PATH)
 
-    self._paper = self._load_paper()
-    self._draw_rules = self._paper is None   # the artwork has its own grid
-    if self._paper is None:
-      logger.info('Building paper texture')
-      random.seed(1842)
-      self._paper = self._make_paper()
-    self._period = self._paper.get_width()
+    self._background = self._make_background()
     # Two pre-rendered sheets: the power button is labelled with what pressing it will do.
     self._labels_when_on = self._make_labels([t or 'off' for t in BUTTON_LABELS])
     self._labels_when_off = self._make_labels([t or 'on' for t in BUTTON_LABELS])
@@ -155,109 +132,15 @@ class Chart(object):
 
   # ----------------------------------------------------------------- textures
 
-  def _load_paper(self):
-    """The paper artwork, followed by a mirrored copy so it loops without a seam."""
-    if not os.path.exists(PAPER_PATH):
-      return None
-    try:
-      img = pygame.image.load(PAPER_PATH).convert()
-    except Exception:
-      logger.exception('Could not load %s, falling back to generated paper', PAPER_PATH)
-      return None
-    w, h = img.get_size()
-    if h != LCD_HEIGHT:
-      img = pygame.transform.smoothscale(img, (max(1, int(w * LCD_HEIGHT / float(h))), LCD_HEIGHT))
-      w = img.get_width()
-    strip = pygame.Surface((2 * w, LCD_HEIGHT))
-    strip.blit(img, (0, 0))
-    strip.blit(pygame.transform.flip(img, True, False), (w, 0))
-    logger.info('Loaded paper artwork %s (%dx%d)', PAPER_PATH, w, h)
-    return strip.convert()
-
-  def _blit_paper(self, screen):
-    """Scroll the paper leftwards in step with the samples, wrapping forever."""
-    offset = int(self._samples * self._px_per_sample) % self._period
-    screen.blit(self._paper, (-offset, 0))
-    if self._period - offset < LCD_WIDTH:
-      screen.blit(self._paper, (self._period - offset, 0))
-
-  def _make_paper(self):
-    W, H = LCD_SIZE
-    paper = pygame.Surface(LCD_SIZE)
-    paper.fill(PAPER)
-
-    # Fibre grain: a small noisy tile, repeated.
-    tile = pygame.Surface((48, 48))
-    for x in range(48):
-      for y in range(48):
-        d = random.randint(-10, 10)
-        tile.set_at((x, y), (PAPER[0] + d, PAPER[1] + d, PAPER[2] + d - random.randint(0, 4)))
-    for x in range(0, W, 48):
-      for y in range(0, H, 48):
-        paper.blit(tile, (x, y))
-
-    overlay = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
-
-    # Crumpling: soft patches of light and shade, built from faded rings.
-    for _ in range(46):
-      cx, cy = random.randint(-20, W + 20), random.randint(-20, H + 20)
-      r = random.randint(22, 70)
-      light = random.random() < 0.5
-      col = PAPER_LIGHT if light else PAPER_DARK
-      for k in range(5):
-        pygame.draw.circle(overlay, col + (5,), (cx, cy), int(r * (1 - k * 0.17)))
-
-    # Creases: slightly wandering fold lines, lit on one side, shaded on the other.
-    for _ in range(11):
-      if random.random() < 0.5:
-        x0, y0, x1, y1 = random.randint(0, W), -5, random.randint(0, W), H + 5
-      else:
-        x0, y0, x1, y1 = -5, random.randint(0, H), W + 5, random.randint(0, H)
-      pts = []
-      for k in range(7):
-        t = k / 6.0
-        pts.append((int(x0 + (x1 - x0) * t + random.randint(-6, 6)),
-                    int(y0 + (y1 - y0) * t + random.randint(-6, 6))))
-      shade = [(x + 1, y + 1) for x, y in pts]
-      pygame.draw.lines(overlay, PAPER_DARK + (70,), False, shade, 2)
-      pygame.draw.lines(overlay, PAPER_LIGHT + (120,), False, pts, 1)
-
-    # Water stains: a faint wash with a darker tide line around it.
-    for _ in range(3):
-      cx, cy = random.randint(20, W - 20), random.randint(20, H - 20)
-      r = random.randint(26, 54)
-      pts = _wobbly_polygon(cx, cy, r)
-      pygame.draw.polygon(overlay, PAPER_LIGHT + (40,), pts)
-      pygame.draw.polygon(overlay, WATER + (120,), pts, 2)
-      pygame.draw.polygon(overlay, WATER + (60,), _wobbly_polygon(cx, cy, r * 0.9), 1)
-
-    # Coffee: a couple of cup rings, one of them only a partial arc, plus a splash.
-    for _ in range(2):
-      cx, cy = random.randint(30, W - 30), random.randint(30, H - 30)
-      r = random.randint(20, 32)
-      for k, a in ((3, 55), (2, 90), (1, 120)):
-        pygame.draw.circle(overlay, COFFEE + (a,), (cx, cy), r, k)
-      pygame.draw.circle(overlay, COFFEE + (14,), (cx, cy), r - 3)
-      for _ in range(6):   # droplets around the ring
-        ang = random.random() * 2 * math.pi
-        d = r + random.randint(3, 12)
-        pygame.draw.circle(overlay, COFFEE + (70,), (int(cx + d * math.cos(ang)), int(cy + d * math.sin(ang))), random.randint(1, 2))
-    cx, cy = random.randint(40, W - 40), random.randint(40, H - 40)
-    pygame.draw.polygon(overlay, COFFEE + (34,), _wobbly_polygon(cx, cy, 16, 18, 0.5))
-    pygame.draw.polygon(overlay, COFFEE + (90,), _wobbly_polygon(cx, cy, 16, 18, 0.5), 1)
-
-    # Worn, darker edges.
-    edge = 26
-    for i in range(edge):
-      a = int(90 * (1 - i / float(edge)) ** 2)
-      c = PAPER_DARK + (a,)
-      pygame.draw.line(overlay, c, (i, 0), (i, H))
-      pygame.draw.line(overlay, c, (W - 1 - i, 0), (W - 1 - i, H))
-      pygame.draw.line(overlay, c, (0, i), (W, i))
-      pygame.draw.line(overlay, c, (0, H - 1 - i), (W, H - 1 - i))
-
-    paper.blit(overlay, (0, 0))
-    return paper
+  def _make_background(self):
+    """Black, with GRID_LINES evenly spaced horizontal lines that stay put."""
+    background = pygame.Surface(LCD_SIZE)
+    background.fill(BACKGROUND)
+    spacing = LCD_HEIGHT / float(GRID_LINES)
+    for k in range(GRID_LINES):
+      y = int(round((k + 0.5) * spacing))
+      pygame.draw.line(background, GRID, (0, y), (LCD_WIDTH, y))
+    return background
 
   def _make_labels(self, texts):
     """Handwritten button labels, pre-rendered once per screen."""
@@ -338,7 +221,7 @@ class Chart(object):
     if self._lo is None:
       self._lo, self._hi = lo, hi
     else:
-      # Ease towards the new range so the paper doesn't jump.
+      # Ease towards the new range so the chart doesn't jump.
       self._lo += (lo - self._lo) * 0.25
       self._hi += (hi - self._hi) * 0.25
     return _nice_step(self._hi - self._lo)
@@ -357,7 +240,7 @@ class Chart(object):
       return
     step = self._update_range()
 
-    self._blit_paper(screen)
+    screen.blit(self._background, (0, 0))
     self._draw_grid(screen, step)
     self._draw_terms(screen)
     self._draw_target(screen)
@@ -372,32 +255,18 @@ class Chart(object):
     self.present(screen)
 
   def _draw_grid(self, screen, step):
-    # Horizontal rules every `step` degrees, fainter half-steps between.
-    first = math.ceil(self._lo / (step / 2.0)) * (step / 2.0)
-    v = first
+    """The temperature scale: a number and a short tick every `step` degrees.
+
+    The background's lines are fixed and so not tied to the scale; the ticks
+    are what the numbers refer to.
+    """
+    v = math.ceil(self._lo / float(step)) * step
     while v <= self._hi:
       y = self._y(v)
-      major = abs(v / float(step) - round(v / float(step))) < 1e-6
-      if self._draw_rules:
-        pygame.draw.line(screen, GRID if major else GRID_FAINT, (0, y), (LCD_WIDTH, y))
-      if major:
-        # Just the number: the artwork's grid doesn't line up with our scale,
-        # and a tick would only draw attention to that.
-        txt = self._font_small.render('%g' % v, True, INK_SOFT)
-        screen.blit(txt, (4, y - txt.get_height() + 2))
-      v += step / 2.0
-    # Vertical time rules scroll with the paper: a fine one per second, a
-    # stronger one every SECONDS_PER_VLINE.
-    minor = self._px_per_sample / self._refresh_rate
-    if self._draw_rules and minor >= 2:
-      scroll = (self._samples * self._px_per_sample) % minor
-      k = 0
-      x = PEN_X - scroll
-      while x > 0:
-        major = (int(round((PEN_X - x) / minor)) + int(self._samples * self._refresh_rate)) % SECONDS_PER_VLINE == 0
-        pygame.draw.line(screen, GRID if major else GRID_FAINT, (int(x), 0), (int(x), LCD_HEIGHT))
-        x -= minor
-        k += 1
+      pygame.draw.line(screen, INK_SOFT, (0, y), (3, y))
+      txt = self._font_small.render('%g' % v, True, INK_SOFT)
+      screen.blit(txt, (6, y - txt.get_height() + 2))
+      v += step
 
   def _draw_terms(self, screen):
     """P, I, D and output as pale lines on their own shared scale (zero always in range)."""
@@ -444,7 +313,7 @@ class Chart(object):
     x = 30
     y = LCD_HEIGHT - 4
     for name, _, color in PID_TERMS:
-      pale = tuple(int(c * 0.7 + p * 0.3) for c, p in zip(color, PAPER))
+      pale = tuple(int(c * 0.7 + b * 0.3) for c, b in zip(color, BACKGROUND))
       tag = self._font_small.render(name, True, pale)
       screen.blit(tag, (x, y - tag.get_height()))
       x += tag.get_width() + 10
@@ -469,8 +338,8 @@ class Chart(object):
     pts = [(int(i * self._px_per_sample), self._y(t)) for i, t in enumerate(self._data)]
     if len(pts) < 2:
       return
-    # A wider soft stroke under a crisp one gives an inked look.
-    pygame.draw.lines(screen, INK_SOFT, False, pts, 3)
+    # A wider grey stroke under a crisp white one softens the stair-steps.
+    pygame.draw.lines(screen, TRACE_GLOW, False, pts, 3)
     pygame.draw.lines(screen, INK, False, pts, 1)
 
   def _draw_stamp(self, screen):
@@ -489,7 +358,7 @@ class Chart(object):
 
   def _draw_menu(self, screen):
     """The timer menu: on time, off time, enabled, with the chosen row marked in red."""
-    self._blit_paper(screen)
+    screen.blit(self._background, (0, 0))
     title = self._font_stamp.render('timer', True, INK)
     screen.blit(title, (34, 2))
     clock = self._font_small.render('now %s' % datetime.now().strftime('%H:%M'), True, INK_SOFT)
@@ -533,7 +402,7 @@ class Chart(object):
       for x, y, r in puff:
         pygame.draw.circle(screen, RED_INK, (x, y), r)
       for x, y, r in puff:
-        pygame.draw.circle(screen, PAPER_LIGHT, (x, y), r - 2)
+        pygame.draw.circle(screen, BACKGROUND, (x, y), r - 2)
     # the wand's nozzle: three short jets fanning up into the cloud
     base = y0 + 46
     for dx in (-5, 0, 5):
@@ -554,7 +423,7 @@ class Chart(object):
     return lines
 
   def _draw_fault(self, screen):
-    """Safety latch tripped: a notice across the paper saying why and how to reset."""
+    """Safety latch tripped: a notice across the chart saying why and how to reset."""
     fault = self._state.get('fault')
     if not fault:
       return
@@ -569,9 +438,9 @@ class Chart(object):
     height = 2 * pad + head.get_height() + gap + sum(r.get_height() for r in reason) + gap + sum(r.get_height() for r in reset)
     top = (LCD_HEIGHT - height) // 2 + 6   # a touch below centre: the stamp owns the top left
 
-    # Faded paper behind the ink so the notice reads over the traces.
+    # A nearly opaque panel behind the text so the notice reads over the traces.
     box = pygame.Surface((width, height), pygame.SRCALPHA)
-    box.fill(PAPER_LIGHT + (215,))
+    box.fill(BACKGROUND + (225,))
     screen.blit(box, (left, top))
     pygame.draw.rect(screen, RED_INK, (left, top, width, height), 2)
     pygame.draw.rect(screen, RED_INK, (left + 3, top + 3, width - 6, height - 6), 1)
@@ -603,9 +472,6 @@ class Chart(object):
               (int(tip[0] - nx * w_tip + shift_x), int(tip[1] - ny * w_tip + shift_y)),
               (int(px - nx * w_far + shift_x), int(py - ny * w_far + shift_y))]
 
-    shadow = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
-    pygame.draw.polygon(shadow, (30, 20, 10, 70), quad(3, 4))
-    screen.blit(shadow, (0, 0))
     pygame.draw.polygon(screen, STEEL_DARK, quad())
     # highlight along one edge of the body
     inner = [(int(px + nx * (w_far - 2)), int(py + ny * (w_far - 2))),
@@ -616,7 +482,7 @@ class Chart(object):
     pygame.draw.line(screen, STEEL_LIGHT,
                      (int(px + nx * (w_far - 3)), int(py + ny * (w_far - 3))),
                      (int(tip[0] + nx * 0.5), int(tip[1] + ny * 0.5)), 1)
-    # Nib: a dark steel point with a bead of ink.
+    # Nib: a white point where the trace is being drawn.
     pygame.draw.circle(screen, INK, tip, 2)
     if self._state.get('heating', False):
       pygame.draw.circle(screen, RED_INK, (tip[0] + 3, tip[1] - 3), 1)
