@@ -136,6 +136,7 @@ if __name__ == '__main__':
   pidstate['boost'] = 0
   pidstate['on'] = True
   pidstate['gui_on'] = False
+  pidstate['shot'] = False        # sensor.py: a shot is being pulled, full power until the fall stops
   pidstate['recording'] = False   # recorder.py is writing a CSV; the boost button then only marks
   pidstate['mark'] = 0            # time() of the last mark
   pidstate['fault'] = None        # latched safety fault text, cleared by the toggle button

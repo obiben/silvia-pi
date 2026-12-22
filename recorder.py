@@ -31,9 +31,10 @@ FLUSH_SECONDS = 1.0
 # of the output, in percent.  output: their sum, before any limit.  pidval: what
 # the heat process was asked for.  duty: percent of the cycle the relay was
 # closed.  boost / on / steam: the state flags.  mark: 1 on the first row
-# after the boost button was pressed.
+# after the boost button was pressed.  rate: the fall or rise of the reading in
+# C per second; shot: 1 while shot detection holds full power (sensor.py).
 COLUMNS = ['t', 'clock', 'raw', 'avg', 'target', 'p', 'i', 'd', 's', 'output',
-           'pidval', 'duty', 'boost', 'on', 'steam', 'mark']
+           'pidval', 'duty', 'boost', 'on', 'steam', 'mark', 'rate', 'shot']
 
 
 class Recorder(object):
@@ -75,7 +76,7 @@ class Recorder(object):
 
   def sample(self, values):
     """Call once per PID sample. `values` is a function returning the controller's
-    numbers as a dict (raw, avg, target, p, i, d, s, output); it is only called
+    numbers as a dict (raw, avg, target, p, i, d, s, output, rate, shot); it is only called
     while recording, as are the reads of the shared state."""
     try:
       wanted = os.path.exists(FLAG)

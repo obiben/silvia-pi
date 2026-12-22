@@ -43,6 +43,10 @@ class Sensor(object):
     self._lasttime = time()
     self._sleeptime = 0
     self._recorder = Recorder(state)   # writes a CSV for tuning while switched on (see recorder.py)
+    self._recent = []        # (time, reading in C) of the last SHOT_WINDOW readings
+    self._rate = 0.0         # their slope in C per second, negative when cooling
+    self._falling = 0        # consecutive readings with the rate beyond SHOT_RATE
+    self._shot = False       # a shot is being pulled: full power until the fall stops
 
   def run(self, verbose=False):
     logger.info('PID loop started')
@@ -60,9 +64,11 @@ class Sensor(object):
       self.update_temp_hist_and_average(temp)
       self.update_target_temp()
       self.update_pid()
+      self.update_shot(time(), tempc)
       self.update_state(temp)
       self._recorder.sample(lambda: dict(
         raw=float(temp), avg=float(self._avgtemp), target=float(self._lastsettemp),
+        rate=float(self._rate), shot=int(self._shot),
         p=float(self._pid.PTerm), i=float(self._pid.ITerm * conf.Ic), d=float(self._pid.DTerm * conf.Dc),
         s=float(min(self._pid.STerm, 999.0)), output=float(min(self._pid.output, 999.0))))
 
@@ -75,6 +81,20 @@ class Sensor(object):
   OUTLIER_DELTA = 15.0     # degC jump from the last accepted reading that cannot be real
   INVALID_BEFORE_ZERO = 5  # consecutive invalid readings before the PID output is zeroed
   FLATLINE_SECONDS = 60    # bit-identical readings for this long = stuck sensor (a live PT100 always wanders)
+
+  # Shot detection. Brewing pulls cold water into the boiler and the reading starts
+  # a steady fall that holding temperature never shows. Waiting for the PID to see
+  # a large error costs seconds, so the *rate* of fall is watched instead and the
+  # heater goes to full power as soon as the fall is unmistakable.
+  # From a recording of a shot on this machine (README, "Recording for tuning"):
+  # at rest the rate stays within +-0.04 C/s; a shot passes -0.06 about 2 s after
+  # the sensor first moves (which is itself ~6 s after the pump starts) and
+  # reaches -0.6 C/s. The PID alone got to full power 6.7 s later than that.
+  SHOT_WINDOW = 6          # readings the rate is measured over (~1.8 s)
+  SHOT_RATE = -0.06        # C/s: falling faster than this, twice in a row, is a shot
+  SHOT_RELEASE = -0.02     # C/s: slower than this and the fall is over, back to the PID
+  SHOT_MAX_ABOVE = 0.3     # C: no shot while this far above the target (cooling down from steam)
+  SHOT_GAP_SECONDS = 2.0   # readings further apart than this cannot be compared: start over
 
   def _fault(self, reason):
     if self._state.get('fault'):
@@ -146,6 +166,35 @@ class Sensor(object):
     self._pidhist[self._i % hist_length] = self._pid.output
     self._avgpid = sum(self._pidhist) / hist_length
 
+  def update_shot(self, now, tempc):
+    """Track the rate of fall and decide whether a shot is being pulled (see SHOT_* above)."""
+    if self._recent and now - self._recent[-1][0] > self.SHOT_GAP_SECONDS:
+      self._recent = []
+    self._recent.append((now, tempc))
+    del self._recent[:-self.SHOT_WINDOW]
+    if len(self._recent) < self.SHOT_WINDOW:
+      self._rate, self._falling = 0.0, 0
+    else:
+      # least-squares slope through the window: steadier than a two-point difference
+      n = float(len(self._recent))
+      mt = sum(t for t, _ in self._recent) / n
+      mv = sum(v for _, v in self._recent) / n
+      spread = sum((t - mt) ** 2 for t, _ in self._recent)
+      self._rate = sum((t - mt) * (v - mv) for t, v in self._recent) / spread if spread > 0 else 0.0
+      self._falling = self._falling + 1 if self._rate < self.SHOT_RATE else 0
+
+    target = self._lastsettemp if conf.celsius else f_to_c(self._lastsettemp)
+    above = tempc - target
+    if self._shot:
+      if self._rate > self.SHOT_RELEASE or above > self.SHOT_MAX_ABOVE:
+        self._shot = False
+        self._state['shot'] = False
+        logger.info('Shot over at %.1f C (rate %.2f C/s), back to the PID', tempc, self._rate)
+    elif self._falling >= 2 and above <= self.SHOT_MAX_ABOVE:
+      self._shot = True
+      self._state['shot'] = True
+      logger.info('Shot detected at %.1f C (falling %.2f C/s): full power', tempc, -self._rate)
+
   def update_state(self, temp):
     self._state['i'] = self._i
     self._state['temp'] = round(temp, 2)
@@ -153,8 +202,8 @@ class Sensor(object):
     self._state['last_update'] = time()   # heat.py withholds heat if this goes stale
     diff = self._lastsettemp - self._avgtemp
 
-    # Be aggressive on machine startup
-    if diff > 15.0:
+    # Be aggressive on machine startup, and while a shot is being pulled
+    if diff > 15.0 or self._shot:
       self._state['boost'] = time() + 1
 
     # And no need for a PID to tell me whether or not to heat up 1 degree passed our target
