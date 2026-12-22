@@ -2,7 +2,6 @@
 This project is no longer in active development. This machine has passed into the hands of my brother and has been replaced by an Appartmento.
 
 #### TODO
-* Update requirements and install script
 * Re-include web interface and make it a config whether or not to use it
 * Make a F/C switch
 
@@ -56,11 +55,10 @@ High-level circuit diagram:
 ![Circuit Diagram](media/circuit.png?raw=true "Circuit Diagram")
 
 #### Software
-* OS - Raspbian Jessie
-  * Full - https://downloads.raspberrypi.org/raspbian_latest
-  * Lite (for smaller SD Cards) - https://downloads.raspberrypi.org/raspbian_lite_latest
+* OS - Raspberry Pi OS Lite (32-bit on a Pi Zero or Pi 2), written with Raspberry Pi Imager
+  * https://www.raspberrypi.com/software/
 
-Install Raspbian and configure Wi-Fi and timezone.
+Install it and configure Wi-Fi and timezone (Imager can do both before the first boot).
 
 #### Display
 The GUI needs no SDL framebuffer driver, so it runs with pygame 1.9 or 2. On the Pi it draws
@@ -87,24 +85,14 @@ needs the clock, which a Pi only has once the network is up.
 
 #### silvia-pi Software Installation Instructions
 
-*** Outdated ***
-
-Execute on the pi bash shell:
+With Raspberry Pi OS Lite installed, Wi-Fi configured and the PiTFT set up as a framebuffer,
+execute on the pi bash shell:
 ````
-sudo apt-get -y update
-sudo apt-get -y upgrade
-sudo apt-get -y install rpi-update git build-essential python-dev python-smbus python-pip
-sudo rpi-update
-sudo bash -c 'echo "dtparam=spi=on" >> /boot/config.txt'
-sudo reboot
+sudo apt-get -y install git
+git clone https://github.com/obiben/silvia-pi.git ~/silvia-pi
+sudo ~/silvia-pi/setup.sh
 ````
-
-After the reboot:
-````
-sudo git clone https://github.com/brycesub/silvia-pi.git /root/silvia-pi
-sudo /root/silvia-pi/setup.sh
-````
-This last step will download the necessariy python libraries and install the silvia-pi software in /root/silvia-pi
-
-It also creates an entry in /etc/rc.local to start the software on every boot.
+`setup.sh` installs the Python libraries from the OS packages (see `requirements.txt` for the
+list), then installs silvia-pi as a systemd service that starts on every boot, wherever the
+checkout is. `make status`, `make logs` and `sudo make restart` manage it afterwards.
 

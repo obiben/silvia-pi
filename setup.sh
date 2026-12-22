@@ -1,35 +1,62 @@
 #!/bin/bash
-SCRIPT=$(readlink -f "$0")
-BASEDIR=$(dirname "$SCRIPT")
+# Install what silvia-pi needs on Raspberry Pi OS, then install and start its
+# systemd service (see the Makefile). Safe to run again.
+#
+#   sudo ./setup.sh
+#
+# It does not set up the PiTFT display or Wi-Fi: do those first.
+set -euo pipefail
 
-if [[ $(whoami) -ne 'root' ]]; then
-  echo "Must run as root!"
-  exit -1
+BASEDIR=$(dirname "$(readlink -f "$0")")
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run with sudo" >&2
+  exit 1
 fi
 
-apt-get -y install rpi-update git build-essential python-dev python-smbus python-pip logrotate make
+have_module() {
+  python3 -c "import $1" >/dev/null 2>&1
+}
 
-echo "Installing Adafruit GPIO library..."
-cd ~
-git clone https://github.com/adafruit/Adafruit_Python_GPIO.git
-cd ~/Adafruit_Python_GPIO
-python setup.py install
+echo "Installing system packages..."
+apt-get update
+# git: the update entry of the timer menu.  make, logrotate: the service install.
+apt-get install -y git make logrotate \
+  python3 python3-pygame python3-jsonpickle python3-gpiozero
 
-echo "Installing MAX31855 Thermocouple Amp library..."
-cd ~
-git clone https://github.com/adafruit/Adafruit_Python_MAX31855.git
-cd ~/Adafruit_Python_MAX31855
-python setup.py install
+# RPi.GPIO comes from python3-rpi-lgpio or python3-rpi.gpio depending on the OS
+# release, and the two conflict: keep whichever is there, else try them in turn.
+if ! have_module RPi.GPIO; then
+  apt-get install -y python3-rpi-lgpio || apt-get install -y python3-rpi.gpio
+fi
 
-echo "Installing ivPID library..."
-cd ~
-git clone https://github.com/ivmech/ivPID.git
-cp ~/ivPID/PID.py ~/silvia-pi/
+# gpiozero's preferred pin library on current kernels; older releases do not have it.
+if ! have_module lgpio; then
+  apt-get install -y python3-lgpio || echo "python3-lgpio not available, continuing without it"
+fi
 
-echo "Installing remaining python libraries..."
-pip install --upgrade -r $BASEDIR/requirements.txt
+echo "Checking the Python modules..."
+missing=0
+for module in pygame jsonpickle gpiozero RPi.GPIO; do
+  if have_module "$module"; then
+    echo "  $module ok"
+  else
+    echo "  $module MISSING" >&2
+    missing=1
+  fi
+done
+if [ "$missing" -ne 0 ]; then
+  echo "Some modules could not be installed, not installing the service." >&2
+  exit 1
+fi
+
+# The backlight is dimmed with wiringPi's gpio command (buttons.py), which
+# current Raspberry Pi OS no longer packages. Everything else works without it.
+if ! command -v gpio >/dev/null 2>&1; then
+  echo "Note: the 'gpio' command is not installed, so the backlight will not dim."
+fi
 
 echo "Installing systemd service and logrotate config..."
-make -C $BASEDIR install
+make -C "$BASEDIR" install
 
-echo "Installation complete.  Please reboot."
+echo "Installation complete."
