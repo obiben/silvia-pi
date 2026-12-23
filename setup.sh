@@ -26,6 +26,11 @@ apt-get update
 apt-get install -y --no-install-recommends git make logrotate \
   python3 python3-pygame python3-gpiozero
 
+# Wifi setup from the menu (wifi.py) turns the machine into a hotspot for a moment.
+# NetworkManager needs dnsmasq's program for that; the machine works without it.
+apt-get install -y --no-install-recommends dnsmasq-base \
+  || echo "dnsmasq-base not installed: wifi setup from the menu will not work"
+
 # RPi.GPIO comes from python3-rpi-lgpio or python3-rpi.gpio depending on the OS
 # release, and the two conflict: keep whichever is there, else try them in turn.
 if ! have_module RPi.GPIO; then

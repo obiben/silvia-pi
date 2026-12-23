@@ -50,7 +50,8 @@ MENU_LABELS = ['+15', '-15', 'next', 'save']  # the same buttons while the timer
 TUNING_LABELS = ['+', '-', 'next', 'save']    # and while the tuning menu is
 RECORDING_LABEL = 'mark'                      # replaces 'boost' while recorder.py is recording
 MENU_ROWS = [('on at', 'timer_on'), ('off at', 'timer_off'), ('timer', 'timer_enabled'),
-             ('tuning', 'tuning'), ('update', 'update')]   # same order as buttons.MENU_FIELDS
+             ('tuning', 'tuning'), ('wifi', 'wifi'), ('update', 'update')]   # same order as buttons.MENU_FIELDS
+WIFI_LABELS = [None, None, None, 'cancel']    # during wifi setup only the bottom button does anything
 
 PEN_X = 250                                   # where the nib sits on the paper
 PEN_PIVOT = (LCD_WIDTH + 260, LCD_HEIGHT // 2)  # hinge is well off-screen to the right, mid-height
@@ -149,6 +150,7 @@ class Chart(object):
         self._labels[(on, recording)] = self._make_labels([t or ('off' if on else 'on') for t in texts])
     self._labels_menu = self._make_labels(MENU_LABELS)
     self._labels_tuning = self._make_labels(TUNING_LABELS)
+    self._labels_wifi = self._make_labels(WIFI_LABELS)
     self._power_down = None                # SIM: when the space bar went down, to tell a hold from a press
     logger.info('Constructor done')
     state['gui_on'] = True
@@ -179,6 +181,8 @@ class Chart(object):
     """Handwritten button labels, pre-rendered once per screen."""
     labels = pygame.Surface(LCD_SIZE, pygame.SRCALPHA)
     for text, y in zip(texts, BUTTON_Y):
+      if not text:
+        continue
       txt = self._text(self._font_label, text, INK)
       rect = txt.get_rect(midright=(LCD_WIDTH - 6, y))
       labels.blit(txt, rect)
@@ -275,6 +279,10 @@ class Chart(object):
 
   def plot(self):
     screen = pygame.display.get_surface()
+    if self._state.get('wifi'):
+      self._draw_wifi(screen)
+      self.present(screen)
+      return
     if self._state.get('menu') is not None:
       if self._state.get('tuning_menu') is not None:
         self._draw_tuning(screen)
@@ -419,14 +427,17 @@ class Chart(object):
     screen.blit(clock, clock.get_rect(topright=(LCD_WIDTH - 6, 2)))
     chosen = self._state['menu']
     for i, (name, key) in enumerate(MENU_ROWS):
-      y = 42 + i * 39
+      y = 38 + i * 33
       color = RED_INK if i == chosen else INK
       font = self._font_stamp
-      if key == 'update':
+      if key == 'wifi':
+        value = 'press +'
+        font = self._font_label
+      elif key == 'update':
         value = self._state.get('update_status') or 'press + to run'
         font = self._font_label
       elif key == 'tuning':
-        value = 'press + to open'
+        value = 'press +'
         font = self._font_label
       elif key == 'timer_enabled':
         value = 'enabled' if self._state[key] else 'disabled'
@@ -442,6 +453,45 @@ class Chart(object):
         pygame.draw.line(screen, RED_INK, (24, ay - 5), (30, ay), 2)
         pygame.draw.line(screen, RED_INK, (24, ay + 5), (30, ay), 2)
     screen.blit(self._labels_menu, (0, 0))
+
+  def _draw_wifi(self, screen):
+    """Wifi setup (wifi.py): how to join the setup network, then how joining the chosen one went."""
+    wifi = self._state['wifi']
+    stage = wifi.get('stage')
+    screen.blit(self._background, (0, 0))
+    screen.blit(self._text(self._font_stamp, 'wifi setup', INK), (10, 2))
+    label, small = self._font_label, self._font_small
+
+    def line(text, y, font=label, color=INK, x=10):
+      screen.blit(self._text(font, text, color), (x, y))
+
+    if stage == 'hotspot':
+      line('1. on a phone, join the wifi', 42, small, INK_SOFT)
+      line(wifi.get('ssid', ''), 58)
+      line('password', 86, small, INK_SOFT)
+      line(wifi.get('password', ''), 102)
+      line('2. then open in its browser', 130, small, INK_SOFT)
+      line('http://%s' % wifi.get('address', ''), 146)
+      if wifi.get('message'):
+        for k, text in enumerate(self._wrap('could not join ' + wifi['message'], small, 240)[:2]):
+          line(text, 180 + k * 16, small, RED_INK)
+    elif stage == 'joining':
+      line('joining', 70, small, INK_SOFT)
+      line(wifi.get('ssid', ''), 88)
+      line('this takes up to a minute', 130, small, INK_SOFT)
+    elif stage == 'done':
+      line('connected to', 70, small, INK_SOFT)
+      line(wifi.get('ssid', ''), 88)
+    elif stage == 'failed':
+      for k, text in enumerate(self._wrap(wifi.get('message', 'failed'), label, 290)[:3]):
+        line(text, 70 + k * 26, label, RED_INK)
+      line('reconnecting as before', 160, small, INK_SOFT)
+    elif stage == 'ending':
+      line('reconnecting as before...', 88)
+    else:
+      line('starting the setup network...', 88)
+    if stage in ('hotspot', 'starting'):
+      screen.blit(self._labels_wifi, (0, 0))
 
   def _draw_tuning(self, screen):
     """The tuning menu: PID gains and full-power limits, then the reset row (buttons.py)."""

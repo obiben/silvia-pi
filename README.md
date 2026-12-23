@@ -90,6 +90,23 @@ the boiler is back within the shot gap (10 degrees C under the target by default
 finishes the climb: a smaller gap recovers faster but risks overshooting. The heater bar along the
 bottom of the chart is dark orange, instead of dark red, while this holds full power.
 
+#### Wifi
+To put the machine on another wifi network, hold the bottom button, go down to the wifi row and
+press +. The machine becomes a small network of its own and the screen shows its name
+(`silvia-setup`), a password and an address. Join that network on a phone, open the address in
+its browser, pick your network and type its password. The machine then joins it and says so; if
+it cannot, the setup network comes back for another try. The bottom button cancels, as do 10
+minutes without success, and the machine reconnects as before. Heating carries on throughout.
+Needs the `dnsmasq-base` package (installed by `setup.sh`). 2.4 GHz networks only on a Pi Zero W.
+
+Without a phone: put a file named `wifi.txt` on the SD card's boot partition (the one a PC shows)
+with two lines, `ssid=Your network` and `password=its password`. It is applied at the next start
+and deleted; `wifi-result.txt` beside it says how it went. The network is remembered even if it
+is not in range at that moment.
+
+Either way the network is saved as a NetworkManager profile named `silvia-<network>`, preferred
+over other known networks; `nmcli connection show` lists them and `nmcli connection delete` removes one.
+
 #### Tuning menu
 In the timer menu, the tuning row (press + on it) opens a second menu with the P, I, D and S gains,
 the windup limit, the shot gap and the start gap (warming up: full power until this far under the

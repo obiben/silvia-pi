@@ -121,6 +121,9 @@ if __name__ == '__main__':
   pidstate['tuning'] = buttons.tuning_from_config()   # PID gains and full-power limits; sensor.py follows it
   pidstate['tuning_menu'] = None  # row of the tuning menu while it is open
   pidstate['tuning_status'] = None
+  pidstate['wifi'] = None         # a dict with a 'stage' while wifi setup runs (wifi.py); the screen shows it
+  pidstate['wifi_request'] = False   # set from the menu; the loop below starts the setup
+  pidstate['wifi_cancel'] = False    # set by the bottom button during setup
   pidstate['update_request'] = False   # set from the menu; the loop below runs update.py
   pidstate['update_status'] = None
   pidstate['i'] = 0
@@ -172,6 +175,9 @@ if __name__ == '__main__':
   up, down, kill, boost = gpio_temp_control(lock, pidstate)
   logger.info('Buttons assigned')
 
+  import wifi
+  wifi.start_boot_tasks()   # in the background: applies wifi.txt from the SD card, if there is one
+
   logger.info('Starting status loop')
   fmt = PartialFormatter()
   # Only print the per-second status line when someone is watching a terminal;
@@ -195,6 +201,9 @@ if __name__ == '__main__':
           logger.info('New code pulled, exiting so the service restarts on it')
           sleep(1)   # let the menu show "restarting..." before the screen goes
           break
+      if pidstate.get('wifi_request'):
+        pidstate['wifi_request'] = False
+        wifi.start_setup(pidstate)   # in a thread; heating carries on meanwhile
       if show_status:
         print(fmt.format('P: {pterm:7.2f}\tI: {iterm:7.2f}\tD: {dterm:7.2f}\tS: {sterm:7.2f}\tOut: {pidval:7.2f} Avg PID: {avgpid:7.2f}\tTemp: {temp:7.2f}\tAvg Temp: {avgtemp:7.2f}', **pidstate))
       sleep(1)

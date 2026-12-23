@@ -11,6 +11,9 @@ full-power limits: + and - change the chosen one, next moves on, save writes
 them to conf.json and returns to the chart. A change applies at once (the PID
 loop follows state['tuning']), so its effect can be watched before saving. The
 last row puts everything back to the defaults of config.py.
+
+The wifi row starts wifi setup (+ again, see wifi.py). While that runs the
+screen shows how to join, and only the bottom button does anything: it cancels.
 """
 import os
 from time import time
@@ -26,7 +29,7 @@ BACKLIGHT_DIM = 100
 
 HOLD_SECONDS = 1.0                      # power button held this long opens the timer menu
 STEP_MINUTES = 15
-MENU_FIELDS = ['timer_on', 'timer_off', 'timer_enabled', 'tuning', 'update']   # state['menu'] indexes this
+MENU_FIELDS = ['timer_on', 'timer_off', 'timer_enabled', 'tuning', 'wifi', 'update']   # state['menu'] indexes this
 
 # The tuning menu: (setting in config.py, name on screen, step, lowest, highest, unit, what it does).
 # state['tuning_menu'] indexes this; one past the end is the "defaults" row.
@@ -102,6 +105,11 @@ def in_menu(state):
   return state.get('menu') is not None
 
 
+def in_wifi(state):
+  """Wifi setup is running (wifi.py): the screen is its, and so are the buttons."""
+  return state.get('wifi') is not None
+
+
 def add_minutes(hhmm, delta):
   h, m = [int(x) for x in hhmm.split(':')]
   total = (h * 60 + m + delta) % (24 * 60)
@@ -115,6 +123,13 @@ def _menu_adjust(state, direction):
       state['tuning_status'] = None
       state['tuning_menu'] = 0
       logger.info('Tuning menu opened')
+    return
+  if field == 'wifi':
+    if direction > 0:
+      menu_save(state)                     # leaves the menu: the setup screen takes over
+      state['wifi'] = {'stage': 'starting'}
+      state['wifi_request'] = True         # the main process runs it (wifi.py)
+      logger.info('Wifi setup requested from the menu')
     return
   if field == 'update':
     if direction > 0 and not state.get('update_request') and state.get('update_status') != 'updating...':
@@ -154,6 +169,8 @@ def set_power(state, on, source='button'):
 
 
 def increase(state):
+  if in_wifi(state):
+    return
   if in_tuning(state):
     return _tuning_adjust(state, +1)
   if in_menu(state):
@@ -165,6 +182,8 @@ def increase(state):
 
 
 def decrease(state):
+  if in_wifi(state):
+    return
   if in_tuning(state):
     return _tuning_adjust(state, -1)
   if in_menu(state):
@@ -181,6 +200,8 @@ def toggle(state):
 
 
 def boost(state):
+  if in_wifi(state):
+    return
   if in_tuning(state):
     state['tuning_status'] = None
     state['tuning_menu'] = (state['tuning_menu'] + 1) % (len(TUNING_FIELDS) + 1)
@@ -207,7 +228,7 @@ def power_held(state):
   """Long press: open the timer menu."""
   global _held
   _held = True
-  if not in_menu(state):
+  if not in_menu(state) and not in_wifi(state):
     state['menu'] = 0
     state['update_status'] = None
     logger.info('Timer menu opened')
@@ -219,7 +240,10 @@ def power_released(state):
   if _held:
     _held = False
     return
-  if in_tuning(state):
+  if in_wifi(state):
+    state['wifi_cancel'] = True
+    logger.info('Wifi setup: cancel pressed')
+  elif in_tuning(state):
     tuning_save(state)       # and straight back to the chart, to watch the effect
     menu_save(state)
   elif in_menu(state):
