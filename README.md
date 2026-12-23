@@ -93,8 +93,8 @@ bottom of the chart is dark orange, instead of dark red, while this holds full p
 #### Wifi
 To put the machine on another wifi network, hold the bottom button, go down to the wifi row and
 press +. The machine becomes a small network of its own and the screen shows its name
-(`silvia-setup`, open, no password) and an address. Join that network on a phone, open the address in
-its browser, pick your network and type its password. The machine then joins it and says so; if
+(`silvia-setup`, open, no password) and an address. Join that network on a phone: the setup page
+should open by itself (as on a hotel wifi); otherwise open the address in its browser. Pick your network and type its password. The machine then joins it and says so; if
 it cannot, the setup network comes back for another try. The bottom button cancels, as do 10
 minutes without success, and the machine reconnects as before. Heating carries on throughout.
 Needs the `dnsmasq-base` package (installed by `setup.sh`). 2.4 GHz networks only on a Pi Zero W.

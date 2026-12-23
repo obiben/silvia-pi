@@ -37,7 +37,7 @@ import re
 import subprocess
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
 from simulation import SIM
@@ -53,6 +53,12 @@ PROFILE_PRIORITY = 20                    # preferred over profiles made elsewher
 SETUP_SECONDS = 600                      # setup mode gives up after this long
 JOIN_SECONDS = 45                        # time allowed for joining the chosen network
 PORT = 8088 if SIM else 80
+# While the hotspot is up, every name a phone looks up is answered with the
+# machine's own address (NetworkManager's dnsmasq reads this directory). The
+# phone's "is this the internet?" test then lands on the form, so the phone shows
+# its "sign in to network" page by itself and keeps using the wifi for it,
+# instead of sending the browser out over mobile data.
+DNS_CATCH_ALL = '/etc/NetworkManager/dnsmasq-shared.d/silvia-setup.conf'
 CARD_FILES = ['/boot/firmware/wifi.txt', '/boot/wifi.txt']
 if SIM:
   CARD_FILES = [os.path.join(DATA_DIR, 'wifi.txt')]
@@ -102,12 +108,25 @@ class NetworkManager(object):
         best[parts[0]] = (signal, parts[2] not in ('', '--'))
     return sorted(((s, v[0], v[1]) for s, v in best.items()), key=lambda n: -n[1])
 
+  def _catch_all(self, on):
+    try:
+      if on:
+        os.makedirs(os.path.dirname(DNS_CATCH_ALL), exist_ok=True)
+        with open(DNS_CATCH_ALL, 'w') as f:
+          f.write('# written by silvia-pi (wifi.py) while wifi setup runs\naddress=/#/10.42.0.1\n')
+      elif os.path.exists(DNS_CATCH_ALL):
+        os.remove(DNS_CATCH_ALL)
+    except (IOError, OSError):
+      logger.warning('Could not %s %s', 'write' if on else 'remove', DNS_CATCH_ALL)
+
   def hotspot_up(self, device):
     """An open access point; "shared" makes NetworkManager hand out addresses on it."""
     self._run(['connection', 'delete', 'id', HOTSPOT_PROFILE])   # a leftover would clash
+    self._catch_all(True)
     ok, out = self._run(['connection', 'add', 'type', 'wifi', 'ifname', device, 'con-name', HOTSPOT_PROFILE,
                          'autoconnect', 'no', 'ssid', HOTSPOT_SSID, '802-11-wireless.mode', 'ap',
-                         '802-11-wireless.band', 'bg', 'ipv4.method', 'shared', 'ipv6.method', 'disabled'])
+                         '802-11-wireless.band', 'bg', 'ipv4.method', 'shared',
+                         'ipv4.addresses', '10.42.0.1/24', 'ipv6.method', 'disabled'])
     if not ok:
       return ok, out
     return self._run(['connection', 'up', 'id', HOTSPOT_PROFILE])
@@ -119,6 +138,7 @@ class NetworkManager(object):
     self._run(['connection', 'down', 'id', HOTSPOT_PROFILE])
     if forget:
       self._run(['connection', 'delete', 'id', HOTSPOT_PROFILE])
+      self._catch_all(False)
 
   def address(self, device):
     ok, out = self._run(['-g', 'IP4.ADDRESS', 'device', 'show', device])
@@ -290,6 +310,10 @@ network comes back and you can try again.</p>"""
 
 
 class _Handler(BaseHTTPRequestHandler):
+  # Phones open connections they then leave idle (and several at once): each is
+  # handled in its own thread and dropped after this long without a request.
+  timeout = 10
+
   def log_message(self, *args):       # nothing a request carries belongs in the log
     pass
 
@@ -310,7 +334,20 @@ class _Handler(BaseHTTPRequestHandler):
     self._page(FORM % dict(message=note, options=options))
 
   def do_GET(self):
-    self._form(self.server.message)   # any address: phones probe odd ones after joining
+    # A phone that has just joined asks for some well-known internet page to see
+    # whether it is online. Sending it to the form instead is what makes it offer
+    # its "sign in to network" page.
+    host = (self.headers.get('Host') or '').strip()
+    if host and host != self.server.address:
+      self.server.seen.add(self.client_address[0])
+      self.send_response(302)
+      self.send_header('Location', 'http://%s/' % self.server.address)
+      self.send_header('Content-Length', '0')
+      self.send_header('Cache-Control', 'no-store')
+      self.end_headers()
+      return
+    self.server.seen.add(self.client_address[0])
+    self._form(self.server.message)
 
   def do_POST(self):
     try:
@@ -337,23 +374,34 @@ def _cancelled(state):
   return bool(state.get('wifi_cancel'))
 
 
-def _serve(state, nm, device, networks, message, deadline):
+def _serve(state, address, networks, message, deadline):
   """Serve the form until a network is submitted. None on cancel or timeout."""
   try:
-    server = HTTPServer(('', PORT), _Handler)
+    server = ThreadingHTTPServer(('', PORT), _Handler)
   except OSError as e:
     logger.error('Could not serve the wifi form on port %d: %s', PORT, e)
     return None
-  server.timeout = 0.5
+  server.daemon_threads = True
+  server.block_on_close = False       # never wait for a phone's idle connection
   server.networks, server.message, server.submitted = networks, message, None
+  server.address = address if SIM or PORT != 80 else address.split(':')[0]
+  server.seen = set()
+  seen = 0
+  thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.2}, name='wifi-form')
+  thread.daemon = True
+  thread.start()
   try:
     while server.submitted is None:
       if _cancelled(state) or time.time() > deadline:
         return None
-      server.handle_request()
+      if len(server.seen) != seen:
+        seen = len(server.seen)
+        logger.info('Wifi setup: the form was asked for by %d device(s)', seen)
+      time.sleep(0.2)
     time.sleep(1)       # let the answer reach the phone before the hotspot goes
     return server.submitted
   finally:
+    server.shutdown()
     server.server_close()
 
 
@@ -374,11 +422,12 @@ def _setup(state):
     time.sleep(8)
     return
   address = nm.address(device)
+  logger.info('Wifi setup: network "%s" is up, form at http://%s', HOTSPOT_SSID, address)
   message = ''
   try:
     while True:
       _show(state, 'hotspot', ssid=HOTSPOT_SSID, address=address, message=message)
-      submitted = _serve(state, nm, device, networks, message and 'Could not join: ' + message, deadline)
+      submitted = _serve(state, address, networks, message and 'Could not join: ' + message, deadline)
       if submitted is None:
         logger.info('Wifi setup %s, reconnecting as before', 'cancelled' if _cancelled(state) else 'timed out')
         _show(state, 'ending')
