@@ -93,7 +93,7 @@ bottom of the chart is dark orange, instead of dark red, while this holds full p
 #### Wifi
 To put the machine on another wifi network, hold the bottom button, go down to the wifi row and
 press +. The machine becomes a small network of its own and the screen shows its name
-(`silvia-setup`), a password and an address. Join that network on a phone, open the address in
+(`silvia-setup`, open, no password) and an address. Join that network on a phone, open the address in
 its browser, pick your network and type its password. The machine then joins it and says so; if
 it cannot, the setup network comes back for another try. The bottom button cancels, as do 10
 minutes without success, and the machine reconnects as before. Heating carries on throughout.

@@ -3,8 +3,8 @@
 Two ways in, both ending in a NetworkManager profile for the new network:
 
   * Setup mode, from the wifi row of the menu. The machine stops being a wifi
-    client and becomes a small network of its own (HOTSPOT_SSID, with a random
-    password shown on the screen). A phone joins it, opens the address on the
+    client and becomes a small open network of its own (HOTSPOT_SSID, no
+    password: a protected one could not be joined on the Pi Zero W). A phone joins it, opens the address on the
     screen and gets a one-page form: pick a network, type its password. The
     machine then leaves hotspot mode and tries it. If that fails the hotspot
     comes back with the reason, for another try; the bottom button, or
@@ -22,7 +22,9 @@ root. The boiler is controlled by other processes and is not affected. The
 screen follows state['wifi'], a dict with a 'stage' while setup is running.
 
 Passwords are written to the profile file only (root, mode 600), never to the
-log or to a command line that other users of the machine could list.
+log or to a command line that other users of the machine could list. As the
+setup network is open, the password typed into the form does cross the air
+unencrypted, once, from the phone to the machine a few metres away.
 
 Off the Pi (simulation) NetworkManager is replaced by a stand-in that knows a
 few made-up networks and accepts any password not starting with "wrong", and the form is
@@ -32,7 +34,6 @@ import html
 import logging
 import os
 import re
-import secrets
 import subprocess
 import threading
 import time
@@ -101,10 +102,15 @@ class NetworkManager(object):
         best[parts[0]] = (signal, parts[2] not in ('', '--'))
     return sorted(((s, v[0], v[1]) for s, v in best.items()), key=lambda n: -n[1])
 
-  def hotspot_up(self, device, password):
+  def hotspot_up(self, device):
+    """An open access point; "shared" makes NetworkManager hand out addresses on it."""
     self._run(['connection', 'delete', 'id', HOTSPOT_PROFILE])   # a leftover would clash
-    return self._run(['device', 'wifi', 'hotspot', 'ifname', device, 'con-name', HOTSPOT_PROFILE,
-                      'ssid', HOTSPOT_SSID, 'band', 'bg', 'password', password])
+    ok, out = self._run(['connection', 'add', 'type', 'wifi', 'ifname', device, 'con-name', HOTSPOT_PROFILE,
+                         'autoconnect', 'no', 'ssid', HOTSPOT_SSID, '802-11-wireless.mode', 'ap',
+                         '802-11-wireless.band', 'bg', 'ipv4.method', 'shared', 'ipv6.method', 'disabled'])
+    if not ok:
+      return ok, out
+    return self._run(['connection', 'up', 'id', HOTSPOT_PROFILE])
 
   def hotspot_again(self):
     return self._run(['connection', 'up', 'id', HOTSPOT_PROFILE])
@@ -165,7 +171,7 @@ class FakeNetworkManager(object):
 
   def device(self): return 'wlan0'
   def scan(self): return [('Home', 82, True), ('Caf\u00e9 du coin', 61, True), ('Neighbour & Co', 40, True), ('Open Guest', 33, False)]
-  def hotspot_up(self, device, password): FakeNetworkManager._connected = ''; return True, ''
+  def hotspot_up(self, device): FakeNetworkManager._connected = ''; return True, ''
   def hotspot_again(self): return True, ''
   def hotspot_down(self, forget=False): pass
   def address(self, device): return '127.0.0.1:%d' % PORT
@@ -280,7 +286,7 @@ FORM = u"""%(message)s
 
 SENT = u"""<p>Trying to join <b>%s</b>.</p>
 <p>This setup network disappears now: watch the machine's screen. If joining fails, the setup
-network comes back with the same password and you can try again.</p>"""
+network comes back and you can try again.</p>"""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -356,11 +362,10 @@ def _setup(state):
   device = nm.device()
   before = nm.current(device)
   deadline = time.time() + SETUP_SECONDS
-  password = '%08d' % secrets.randbelow(10 ** 8)   # of the setup network only; shown on the screen
   logger.info('Wifi setup started (connected to %s)', before or 'nothing')
   _show(state, 'starting')
   networks = nm.scan()                            # now: the radio cannot scan while it is a hotspot
-  ok, out = nm.hotspot_up(device, password)
+  ok, out = nm.hotspot_up(device)
   if not ok:
     logger.error('Could not start the setup network: %s', out)
     _show(state, 'failed', message='could not start the setup network')
@@ -372,7 +377,7 @@ def _setup(state):
   message = ''
   try:
     while True:
-      _show(state, 'hotspot', ssid=HOTSPOT_SSID, password=password, address=address, message=message)
+      _show(state, 'hotspot', ssid=HOTSPOT_SSID, address=address, message=message)
       submitted = _serve(state, nm, device, networks, message and 'Could not join: ' + message, deadline)
       if submitted is None:
         logger.info('Wifi setup %s, reconnecting as before', 'cancelled' if _cancelled(state) else 'timed out')

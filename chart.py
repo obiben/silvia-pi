@@ -467,11 +467,10 @@ class Chart(object):
 
     if stage == 'hotspot':
       line('1. on a phone, join the wifi', 42, small, INK_SOFT)
-      line(wifi.get('ssid', ''), 58)
-      line('password', 86, small, INK_SOFT)
-      line(wifi.get('password', ''), 102)
-      line('2. then open in its browser', 130, small, INK_SOFT)
-      line('http://%s' % wifi.get('address', ''), 146)
+      line(wifi.get('ssid', ''), 60)
+      line('(no password)', 84, small, INK_SOFT)
+      line('2. then open in its browser', 116, small, INK_SOFT)
+      line('http://%s' % wifi.get('address', ''), 134)
       if wifi.get('message'):
         for k, text in enumerate(self._wrap('could not join ' + wifi['message'], small, 240)[:2]):
           line(text, 180 + k * 16, small, RED_INK)
