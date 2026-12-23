@@ -86,9 +86,15 @@ needs the clock, which a Pi only has once the network is up.
 #### Shots
 A shot is recognised by the temperature falling steadily (about a second after the sensor first
 sees the cold water) and the heater goes to full power. It stays there after the fall stops, until
-the boiler is back within `shot_recovery_gap` degrees C of the target (8 by default), then the PID
-finishes the climb. To change it, stop the service, edit or add `"shot_recovery_gap": 8.0` in
-`/var/lib/silvia-pi/conf.json` and start it again: smaller recovers faster but risks overshooting.
+the boiler is back within the shot gap (10 degrees C under the target by default), then the PID
+finishes the climb: a smaller gap recovers faster but risks overshooting. The heater bar along the
+bottom of the chart is dark orange, instead of dark red, while this holds full power.
+
+#### Tuning menu
+In the timer menu, the tuning row (press + on it) opens a second menu with the P, I, D and S gains,
+the windup limit, the shot gap and the start gap (warming up: full power until this far under the
+target, 15 by default). + and - change the chosen value, which applies at once; save writes them
+to `conf.json` and returns to the chart. The last row puts them all back to their defaults.
 
 #### Recording for tuning
 `sudo make record` starts writing every PID sample (raw and averaged temperature, target, the

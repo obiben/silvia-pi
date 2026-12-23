@@ -117,6 +117,10 @@ if __name__ == '__main__':
   pidstate['timer_off'] = getattr(conf, 'timer_off', '09:00')
   pidstate['timer_enabled'] = bool(getattr(conf, 'timer_enabled', False))
   pidstate['menu'] = None         # index into buttons.MENU_FIELDS while the timer menu is open
+  import buttons
+  pidstate['tuning'] = buttons.tuning_from_config()   # PID gains and full-power limits; sensor.py follows it
+  pidstate['tuning_menu'] = None  # row of the tuning menu while it is open
+  pidstate['tuning_status'] = None
   pidstate['update_request'] = False   # set from the menu; the loop below runs update.py
   pidstate['update_status'] = None
   pidstate['i'] = 0

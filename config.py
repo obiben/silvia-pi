@@ -61,7 +61,11 @@ class Config:
         # Smaller = faster recovery but more risk of overshooting (0 = full
         # power all the way to the target); a large value such as 100 hands
         # back to the PID as soon as the temperature stops falling.
-        self.shot_recovery_gap = 8.0
+        self.shot_recovery_gap = 10.0
+
+        # Warming up: full power while further than this many degrees under
+        # the target, the PID from there on.
+        self.startup_boost_gap = 15.0
 
         #Web/REST Server Options
         self.port = 8080

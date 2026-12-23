@@ -5,6 +5,12 @@ Normally: up/down nudge the target, boost heats for 5 s, power toggles the machi
 Holding the power button for HOLD_SECONDS opens the timer menu, where the same
 buttons become +15 min / -15 min / next field / save and exit. The menu's last
 row, update, pulls new code and restarts the service when the + button is pressed.
+
+The tuning row opens a second menu (+ again) listing the PID gains and the two
+full-power limits: + and - change the chosen one, next moves on, save writes
+them to conf.json and returns to the chart. A change applies at once (the PID
+loop follows state['tuning']), so its effect can be watched before saving. The
+last row puts everything back to the defaults of config.py.
 """
 import os
 from time import time
@@ -20,7 +26,66 @@ BACKLIGHT_DIM = 100
 
 HOLD_SECONDS = 1.0                      # power button held this long opens the timer menu
 STEP_MINUTES = 15
-MENU_FIELDS = ['timer_on', 'timer_off', 'timer_enabled', 'update']   # state['menu'] indexes this
+MENU_FIELDS = ['timer_on', 'timer_off', 'timer_enabled', 'tuning', 'update']   # state['menu'] indexes this
+
+# The tuning menu: (setting in config.py, name on screen, step, lowest, highest, unit, what it does).
+# state['tuning_menu'] indexes this; one past the end is the "defaults" row.
+TUNING_FIELDS = [
+  ('Pc', 'P', 0.5, 0.0, 50.0, '', 'power per degree under the target'),
+  ('Ic', 'I', 0.05, 0.0, 5.0, '', 'power for an error that lasts'),
+  ('Dc', 'D', 5.0, 0.0, 300.0, '', 'damping: works against fast changes'),
+  ('Sc', 'S', 0.1, 0.0, 5.0, '', 'spring: kicks in while the error keeps growing'),
+  ('windup', 'windup', 5.0, 0.0, 300.0, '', 'limit on what I can build up'),
+  ('shot_recovery_gap', 'shot gap', 1.0, 0.0, 30.0, u'\N{DEGREE SIGN}', 'after a shot: full power until this far under the target'),
+  ('startup_boost_gap', 'start gap', 1.0, 3.0, 60.0, u'\N{DEGREE SIGN}', 'warming up: full power until this far under the target'),
+]
+
+
+def tuning_defaults():
+  """The tuning values as config.py ships them."""
+  from config import Config
+  fresh = Config()
+  fresh.set_defaults()
+  return dict((key, float(getattr(fresh, key))) for key, _, _, _, _, _, _ in TUNING_FIELDS)
+
+
+def tuning_from_config():
+  """The tuning values in use: the saved ones, else the defaults (older conf.json files lack some)."""
+  values = tuning_defaults()
+  for key in values:
+    try:
+      values[key] = float(getattr(config, key, values[key]))
+    except (TypeError, ValueError):
+      pass
+  return values
+
+
+def in_tuning(state):
+  return state.get('tuning_menu') is not None
+
+
+def _tuning_adjust(state, direction):
+  row = state['tuning_menu']
+  if row >= len(TUNING_FIELDS):            # the "defaults" row
+    if direction > 0:
+      state['tuning'] = tuning_defaults()
+      state['tuning_status'] = 'done'
+      logger.info('Tuning menu: everything back to defaults')
+    return
+  key, _, step, lowest, highest, _, _ = TUNING_FIELDS[row]
+  values = dict(state['tuning'])
+  values[key] = round(max(lowest, min(highest, values[key] + direction * step)), 3)
+  state['tuning'] = values                 # replaced whole: the PID loop sees the change at once
+  logger.info('Tuning menu: %s = %g', key, values[key])
+
+
+def tuning_save(state):
+  values = state['tuning']
+  for key, value in values.items():
+    setattr(config, key, value)
+  config.save()
+  state['tuning_menu'] = None
+  logger.info('Tuning saved: %s', ', '.join('%s=%g' % (key, values[key]) for key, _, _, _, _, _, _ in TUNING_FIELDS))
 
 
 def _backlight(level):
@@ -45,6 +110,12 @@ def add_minutes(hhmm, delta):
 
 def _menu_adjust(state, direction):
   field = MENU_FIELDS[state['menu']]
+  if field == 'tuning':
+    if direction > 0:
+      state['tuning_status'] = None
+      state['tuning_menu'] = 0
+      logger.info('Tuning menu opened')
+    return
   if field == 'update':
     if direction > 0 and not state.get('update_request') and state.get('update_status') != 'updating...':
       logger.info('Update requested from the menu')
@@ -83,6 +154,8 @@ def set_power(state, on, source='button'):
 
 
 def increase(state):
+  if in_tuning(state):
+    return _tuning_adjust(state, +1)
   if in_menu(state):
     return _menu_adjust(state, +1)
   logger.info("Increase button pressed")
@@ -92,6 +165,8 @@ def increase(state):
 
 
 def decrease(state):
+  if in_tuning(state):
+    return _tuning_adjust(state, -1)
   if in_menu(state):
     return _menu_adjust(state, -1)
   logger.info("Decrease button pressed")
@@ -106,6 +181,10 @@ def toggle(state):
 
 
 def boost(state):
+  if in_tuning(state):
+    state['tuning_status'] = None
+    state['tuning_menu'] = (state['tuning_menu'] + 1) % (len(TUNING_FIELDS) + 1)
+    return
   if in_menu(state):
     state['menu'] = (state['menu'] + 1) % len(MENU_FIELDS)
     return
@@ -140,7 +219,10 @@ def power_released(state):
   if _held:
     _held = False
     return
-  if in_menu(state):
+  if in_tuning(state):
+    tuning_save(state)       # and straight back to the chart, to watch the effect
+    menu_save(state)
+  elif in_menu(state):
     menu_save(state)
   else:
     toggle(state)

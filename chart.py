@@ -47,8 +47,10 @@ LCD_SIZE = (LCD_WIDTH, LCD_HEIGHT)
 BUTTON_Y = [48, 106, 164, 222]
 BUTTON_LABELS = ['t+', 't-', 'boost', None]   # last one reads 'off' while on and 'on' while off
 MENU_LABELS = ['+15', '-15', 'next', 'save']  # the same buttons while the timer menu is open
+TUNING_LABELS = ['+', '-', 'next', 'save']    # and while the tuning menu is
 RECORDING_LABEL = 'mark'                      # replaces 'boost' while recorder.py is recording
-MENU_ROWS = [('on at', 'timer_on'), ('off at', 'timer_off'), ('timer', 'timer_enabled'), ('update', 'update')]
+MENU_ROWS = [('on at', 'timer_on'), ('off at', 'timer_off'), ('timer', 'timer_enabled'),
+             ('tuning', 'tuning'), ('update', 'update')]   # same order as buttons.MENU_FIELDS
 
 PEN_X = 250                                   # where the nib sits on the paper
 PEN_PIVOT = (LCD_WIDTH + 260, LCD_HEIGHT // 2)  # hinge is well off-screen to the right, mid-height
@@ -67,6 +69,7 @@ INK_SOFT    = (150, 150, 150)  # secondary text: axis numbers, timer, clock
 TRACE_GLOW  = (110, 110, 110)  # wider stroke under the trace, softens its edges
 RED_INK     = (225, 70, 58)
 HEAT_RED    = (112, 22, 16)    # heater duty bar along the bottom edge: dark, so it stays in the background
+HEAT_ORANGE = (150, 76, 6)     # the same bar while shot detection holds full power
 HEAT_BAR_PX = 10               # its height at 100% duty; 0% draws nothing
 HEAT_AVG_SECONDS = 2.0         # the duty shown at each point is the average over this long
 RED_FAINT   = (110, 48, 42)    # target line while the machine is off
@@ -75,6 +78,7 @@ PID_TERMS = [
   ('P',   'pterm',  (60, 100, 200)),
   ('I',   'iterm',  (40, 150, 90)),
   ('D',   'dterm',  (150, 70, 180)),
+  ('S',   'sterm',  (200, 190, 60)),
   ('out', 'pidval', (210, 120, 30)),
 ]
 PID_ALPHA = 95     # how strongly they show, out of 255
@@ -122,6 +126,7 @@ class Chart(object):
     self._lo, self._hi = None, None        # current y range, smoothed
     self._terms = dict((key, [0.0] * self._len) for _, key, _ in PID_TERMS)
     self._duty = [0.0] * self._len         # heater duty (percent) per sample
+    self._shots = [False] * self._len      # shot detection was holding full power at that sample
     self._duty_window = max(1, int(round(HEAT_AVG_SECONDS / refresh_rate)))   # samples averaged per point
     self._tlo, self._thi = None, None      # PID terms share a separate, smoothed range
     # Pre-mixed with the background, so the lines need no transparent layer.
@@ -143,6 +148,7 @@ class Chart(object):
         texts = [RECORDING_LABEL if (recording and t == 'boost') else t for t in BUTTON_LABELS]
         self._labels[(on, recording)] = self._make_labels([t or ('off' if on else 'on') for t in texts])
     self._labels_menu = self._make_labels(MENU_LABELS)
+    self._labels_tuning = self._make_labels(TUNING_LABELS)
     self._power_down = None                # SIM: when the space bar went down, to tell a hold from a press
     logger.info('Constructor done')
     state['gui_on'] = True
@@ -232,8 +238,10 @@ class Chart(object):
     self._data.append(temp)
     self._target.append(self._state['settemp'])
     self._duty.append(max(0.0, min(100.0, float(self._state.get('duty') or 0.0))))
+    self._shots.append(bool(self._state.get('shot')))
     if len(self._duty) > self._len:
       del self._duty[0]
+      del self._shots[0]
     for _, key, _ in PID_TERMS:
       hist = self._terms[key]
       hist.append(max(-PID_CLIP, min(PID_CLIP, float(self._state.get(key) or 0.0))))
@@ -268,7 +276,10 @@ class Chart(object):
   def plot(self):
     screen = pygame.display.get_surface()
     if self._state.get('menu') is not None:
-      self._draw_menu(screen)
+      if self._state.get('tuning_menu') is not None:
+        self._draw_tuning(screen)
+      else:
+        self._draw_menu(screen)
       self.present(screen)
       return
     step = self._update_range()
@@ -334,7 +345,8 @@ class Chart(object):
     return sum(window) / len(window)
 
   def _draw_heat(self, screen):
-    """Heater power as a dark red band along the bottom edge.
+    """Heater power as a dark red band along the bottom edge, dark orange
+    where shot detection was holding full power.
 
     Its height at each point in time is the average duty over the preceding
     HEAT_AVG_SECONDS: HEAT_BAR_PX at full power, nothing when off, and at
@@ -347,7 +359,8 @@ class Chart(object):
       height = max(1, int(round(HEAT_BAR_PX * duty / 100.0)))
       x0 = int(i * self._px_per_sample)
       x1 = min(PEN_X, int((i + 1) * self._px_per_sample))
-      screen.fill(HEAT_RED, (x0, LCD_HEIGHT - height, max(1, x1 - x0), height))
+      color = HEAT_ORANGE if self._shots[i] else HEAT_RED
+      screen.fill(color, (x0, LCD_HEIGHT - height, max(1, x1 - x0), height))
 
   def _draw_legend(self, screen):
     """Coloured term names in a row, bottom left, clear of the axis numbers."""
@@ -406,11 +419,14 @@ class Chart(object):
     screen.blit(clock, clock.get_rect(topright=(LCD_WIDTH - 6, 2)))
     chosen = self._state['menu']
     for i, (name, key) in enumerate(MENU_ROWS):
-      y = 48 + i * 44
+      y = 42 + i * 39
       color = RED_INK if i == chosen else INK
       font = self._font_stamp
       if key == 'update':
         value = self._state.get('update_status') or 'press + to run'
+        font = self._font_label
+      elif key == 'tuning':
+        value = 'press + to open'
         font = self._font_label
       elif key == 'timer_enabled':
         value = 'enabled' if self._state[key] else 'disabled'
@@ -426,6 +442,30 @@ class Chart(object):
         pygame.draw.line(screen, RED_INK, (24, ay - 5), (30, ay), 2)
         pygame.draw.line(screen, RED_INK, (24, ay + 5), (30, ay), 2)
     screen.blit(self._labels_menu, (0, 0))
+
+  def _draw_tuning(self, screen):
+    """The tuning menu: PID gains and full-power limits, then the reset row (buttons.py)."""
+    screen.blit(self._background, (0, 0))
+    screen.blit(self._text(self._font_stamp, 'tuning', INK), (34, 2))
+    chosen = self._state['tuning_menu']
+    values = self._state.get('tuning') or {}
+    rows = [(name, u'%g%s' % (values.get(key, 0.0), unit), hint)
+            for key, name, _, _, _, unit, hint in buttons.TUNING_FIELDS]
+    rows.append(('defaults', self._state.get('tuning_status') or 'press + to reset',
+                 'everything above back to its default'))
+    for i, (name, value, hint) in enumerate(rows):
+      y = 38 + i * 21
+      color = RED_INK if i == chosen else INK
+      screen.blit(self._text(self._font_label, name, INK if i != chosen else RED_INK), (34, y))
+      screen.blit(self._text(self._font_label, value, color), (140, y))
+      if i == chosen:
+        ay = y + 10
+        pygame.draw.line(screen, RED_INK, (10, ay), (26, ay), 2)
+        pygame.draw.line(screen, RED_INK, (21, ay - 4), (26, ay), 2)
+        pygame.draw.line(screen, RED_INK, (21, ay + 4), (26, ay), 2)
+        for k, line in enumerate(self._wrap(hint, self._font_small, 250)[:2]):
+          screen.blit(self._text(self._font_small, line, INK_SOFT), (10, 207 + k * 16))
+    screen.blit(self._labels_tuning, (0, 0))
 
   def _draw_steam(self, screen):
     """Boiler above the steam threshold: a jet of steam, beside the temperature."""

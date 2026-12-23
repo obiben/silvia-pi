@@ -43,6 +43,7 @@ class Sensor(object):
     self._lasttime = time()
     self._sleeptime = 0
     self._recorder = Recorder(state)   # writes a CSV for tuning while switched on (see recorder.py)
+    self._tuning = None      # the state['tuning'] last applied, see update_tuning()
     self._recent = []        # (time, reading in C) of the last SHOT_WINDOW readings
     self._rate = 0.0         # their slope in C per second, negative when cooling
     self._falling = 0        # consecutive readings with the rate beyond SHOT_RATE
@@ -65,6 +66,7 @@ class Sensor(object):
       temp = self.convert_if_needed(tempc)
       self.update_temp_hist_and_average(temp)
       self.update_target_temp()
+      self.update_tuning()
       self.update_pid()
       self.update_shot(time(), tempc)
       self.update_state(temp)
@@ -167,6 +169,24 @@ class Sensor(object):
       self._pid.SetPoint = self._state['settemp']
       self._lastsettemp = self._state['settemp']
 
+  def update_tuning(self):
+    """Follow the tuning menu (buttons.py): it runs in another process and publishes
+    the gains and full-power limits in state['tuning'], replaced on every change."""
+    tuning = self._state.get('tuning')
+    if not tuning or tuning == self._tuning:
+      return
+    for key, value in tuning.items():
+      setattr(conf, key, value)
+    self._pid.setKp(conf.Pc)
+    self._pid.setKi(conf.Ic)
+    self._pid.setKd(conf.Dc)
+    self._pid.setKs(conf.Sc)
+    self._pid.setWindup(conf.windup)
+    if self._tuning is not None:
+      logger.info('Tuning now P=%g I=%g D=%g S=%g windup=%g, shot gap %g, start gap %g', conf.Pc, conf.Ic,
+                  conf.Dc, conf.Sc, conf.windup, conf.shot_recovery_gap, conf.startup_boost_gap)
+    self._tuning = dict(tuning)
+
   def update_pid(self):
     integral = self._pid.ITerm
     self._pid.update(self._avgtemp)
@@ -199,9 +219,9 @@ class Sensor(object):
     target = self._lastsettemp if conf.celsius else f_to_c(self._lastsettemp)
     above = tempc - target
     try:
-      gap = max(0.0, float(getattr(conf, 'shot_recovery_gap', 8.0)))
+      gap = max(0.0, float(getattr(conf, 'shot_recovery_gap', 10.0)))
     except (TypeError, ValueError):
-      gap = 8.0
+      gap = 10.0
     if self._shot:
       fall_over = self._rate > self.SHOT_RELEASE
       if fall_over and not self._recovering and above < -gap:
@@ -229,7 +249,7 @@ class Sensor(object):
     diff = self._lastsettemp - self._avgtemp
 
     # Be aggressive on machine startup, and while a shot is being pulled
-    if diff > 15.0 or self._shot:
+    if diff > float(getattr(conf, 'startup_boost_gap', 15.0)) or self._shot:
       self._state['boost'] = time() + 1
 
     # And no need for a PID to tell me whether or not to heat up 1 degree passed our target
